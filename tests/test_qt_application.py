@@ -1613,9 +1613,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 source.resolve(),
             )
 
-    def test_handle_paths_dropped_at_inserts_at_drop_position_over_resort_all(self) -> None:
-        from desktop_tidy.domain.classification import canonical_key
-
+    def test_drop_keeps_global_placement_and_only_reorders_target_tab(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             desktop = root / "desktop"
@@ -1624,37 +1622,40 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             for path in files:
                 path.write_text("x", encoding="utf-8")
             a, b, c, new = [path.resolve() for path in files]
+            docs = [desktop / name for name in ("one.txt", "two.txt", "three.txt")]
+            for doc in docs:
+                doc.touch()
             store = ConfigurationStore(root / "appdata" / "DesktopCleaner" / "config.json")
             config = build_default_configuration(desktop)
             config.new_item_placement = "resort_all"
             config.manual_orders["tab-images"] = [
-                canonical_key(a),
-                canonical_key(b),
                 canonical_key(c),
+                canonical_key(b),
+                canonical_key(a),
             ]
+            other_order = [canonical_key(docs[1]), canonical_key(docs[0])]
+            config.manual_orders["tab-documents"] = other_order.copy()
             app = DesktopCleanerApplication(config, store=store)
 
             app.handle_paths_dropped_at([new], "tab-images", before_path=b)
-            self.assertEqual(app.model.config.new_item_placement, "append_end")
             self.assertEqual(
                 app.model.config.manual_orders["tab-images"],
-                [canonical_key(a), canonical_key(new), canonical_key(b), canonical_key(c)],
+                [canonical_key(c), canonical_key(new), canonical_key(b), canonical_key(a)],
             )
 
             last = desktop / "last.png"
             last.write_text("x", encoding="utf-8")
             last = last.resolve()
             app.handle_paths_dropped_at([last], "tab-images", before_path=None)
-            self.assertEqual(
-                app.model.config.manual_orders["tab-images"],
-                [
-                    canonical_key(a),
-                    canonical_key(new),
-                    canonical_key(b),
-                    canonical_key(c),
-                    canonical_key(last),
-                ],
-            )
+            saved = store.load()
+            self.assertEqual(saved.new_item_placement, "resort_all")
+            self.assertEqual(saved.manual_orders["tab-documents"], other_order)
+            images = visible_entries_for_active_tab(saved, app.index, active_tab_id="tab-images")
+            arranged = arrange_entries_for_tab(saved, images, "tab-images")
+            self.assertEqual([entry.path for entry in arranged], [c, new, b, a, last])
+            documents = visible_entries_for_active_tab(saved, app.index, active_tab_id="tab-documents")
+            self.assertEqual({entry.path for entry in documents}, set(docs))
+            self.assertEqual(arrange_entries_for_tab(saved, documents, "tab-documents"), documents)
 
     def test_missing_external_reference_remains_visible_for_runtime_relink(self) -> None:
         with TemporaryDirectory() as tmp:

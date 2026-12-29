@@ -968,24 +968,21 @@ class DesktopCleanerApplication:
         tab_id: str,
         before_path: Path | None = None,
     ) -> None:
-        """按落点插入拖入的图标:写入手动顺序,不再交给「新文件位置」重排。"""
-        if self.model.config.new_item_placement == "resort_all":
-            self.model.config.new_item_placement = "append_end"
-            log_event("手动拖放已关闭「按规则重排全部」,改用落点顺序")
+        """将拖入的图标插入目标标签的手动顺序。"""
         entries = visible_entries_for_active_tab(
             self.model.config, self.index, active_tab_id=tab_id
         )
-        arranged = arrange_entries_for_tab(self.model.config, entries, tab_id)
-        ordered_paths = anchor_paths_for_arranged(self.model.config, arranged, tab_id)
+        # A dropped desktop file may already be indexed. Place it explicitly
+        # without letting it trigger automatic sorting of the existing items.
+        dropped_keys = {canonical_key(path) for path in paths}
+        remaining = [entry for entry in entries if canonical_key(entry.path) not in dropped_keys]
+        arranged = arrange_entries_for_tab(self.model.config, remaining, tab_id)
         self.model.move_paths_to_tab(
             paths,
             tab_id,
             desktop_roots=self.index.directories(),
         )
-        dropped_keys = {canonical_key(path) for path in paths}
-        ordered_paths = [
-            path for path in ordered_paths if canonical_key(path) not in dropped_keys
-        ]
+        ordered_paths = anchor_paths_for_arranged(self.model.config, arranged, tab_id)
         insert_at = len(ordered_paths)
         if before_path is not None:
             anchor_key = canonical_key(before_path)
