@@ -15,7 +15,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, QPoint, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, Qt, QThreadPool, Signal
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
@@ -234,6 +234,12 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+        # Dashboard readers can outlive an individual test's temporary profile.
+        usage_root = Path(cls.enterClassContext(TemporaryDirectory()))
+        cls.enterClassContext(patch.dict(os.environ, {"CODEX_HOME": str(usage_root / "codex")}))
+        cls.enterClassContext(patch("desktop_tidy.widgets.ai_usage.database_path",
+                                    return_value=usage_root / "token-usage.sqlite3"))
+        cls.addClassCleanup(QThreadPool.globalInstance().waitForDone)
 
     def _wait_until(self, condition, *, timeout_ms: int = 1000) -> bool:
         deadline = time.perf_counter() + timeout_ms / 1000
@@ -1654,7 +1660,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             arranged = arrange_entries_for_tab(saved, images, "tab-images")
             self.assertEqual([entry.path for entry in arranged], [c, new, b, a, last])
             documents = visible_entries_for_active_tab(saved, app.index, active_tab_id="tab-documents")
-            self.assertEqual({entry.path for entry in documents}, set(docs))
+            self.assertEqual({entry.path for entry in documents}, {doc.resolve() for doc in docs})
             self.assertEqual(arrange_entries_for_tab(saved, documents, "tab-documents"), documents)
 
     def test_missing_external_reference_remains_visible_for_runtime_relink(self) -> None:
