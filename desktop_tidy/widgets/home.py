@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
 
 from desktop_tidy.services.item_visuals import ItemVisualProvider
 from desktop_tidy.services.lock_icons import lock_icon
+from desktop_tidy.widgets.ai_usage import AiUsageWidget
+from desktop_tidy.widgets.world_time import WorldTimeWidget
 from desktop_tidy.services.program_usage import normalize_program_usage_window
 from desktop_tidy.widgets.dashboard_modules import (
     DashboardModuleDefinition,
@@ -2015,6 +2017,15 @@ class HomeDashboardWidget(QWidget):
         render_mode: DashboardModuleRenderMode,
         presentation: HomePresentationMode,
     ) -> QWidget:
+        if definition.id in {"world_time", "ai_usage"}:
+            card, layout = self._new_module_card(definition, render_mode=render_mode, presentation=presentation)
+            if definition.id == "world_time":
+                body = WorldTimeWidget(self._module_dict("world_time").get("cities"), card)
+                body.cities_changed.connect(self._save_world_cities)
+            else:
+                body = AiUsageWidget(card)
+            layout.addWidget(body)
+            return card
         if definition.id == "recent":
             return self._build_recent_module(
                 definition,
@@ -2058,6 +2069,10 @@ class HomeDashboardWidget(QWidget):
         widget.setProperty("presentation", presentation)
         widget.setProperty("visual_priority", "secondary")
         return widget
+
+    def _save_world_cities(self, cities: list[str]) -> None:
+        self._set_module_setting("world_time", "cities", cities)
+        self._emit_settings_changed()
 
     def _new_module_card(
         self,

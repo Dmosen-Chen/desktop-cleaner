@@ -105,8 +105,13 @@ def selected_panel_detail_rect(bounds: QRect) -> QRect:
     return QRect(inner.x(), top, inner.width(), max(0, inner.bottom() - top + 1))
 
 
+def panel_area(screen_rect: QRect) -> QRect:
+    header = 24 if screen_rect.height() >= 52 else 6
+    return screen_rect.adjusted(6, header, -6, -6)
+
+
 def group_preview_rect(group: PanelGroup, screen_rect: QRect) -> QRect:
-    inner = screen_rect.adjusted(10, 10, -10, -10)
+    inner = panel_area(screen_rect)
     geometry = group.geometry
     width = max(42, int(inner.width() * geometry.rw))
     height = max(34, int(inner.height() * geometry.rh))
@@ -259,7 +264,7 @@ class PanelPreviewRenderer:
         return pixmap
 
     def paint(self, painter: QPainter) -> None:
-        painter.fillRect(QRect(QPoint(0, 0), self.size), QColor("#191919"))
+        painter.fillRect(QRect(QPoint(0, 0), self.size), QColor("#13202c"))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self._paint_screens(painter)
         self._paint_groups(painter)
@@ -276,21 +281,22 @@ class PanelPreviewRenderer:
             if rect is None:
                 continue
             active = screen_id == order[-1]
-            painter.setPen(QPen(QColor("#7c7c7c" if active else "#414141"), 1))
-            painter.setBrush(QColor("#151515" if active else "#101010"))
+            painter.setPen(QPen(QColor("#729b98" if active else "#4a5f72"), 1))
+            painter.setBrush(QColor("#263f48" if active else "#21313f"))
             painter.drawRoundedRect(rect, 12, 12)
-            painter.setPen(QColor("#d7d7d7" if active else "#8a8a8a"))
+            if rect.height() < 52:
+                continue
+            painter.setPen(QColor("#c9eae2" if active else "#b7c7d6"))
             painter.drawText(
-                rect.adjusted(10, 8, -10, -8),
+                rect.adjusted(7, 3, -5, -3),
                 Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
                 screen.label,
             )
 
     def _paint_groups(self, painter: QPainter) -> None:
-        group_order = list(self.model.groups)
-        group_order.sort(key=lambda entry: entry.id == self.model.selected_group_id)
-        screens = {screen.screen_id: screen for screen in safe_screen_infos(self.model.screens)}
-        for index, group in enumerate(group_order):
+        group_order = sorted(enumerate(self.model.groups, 1),
+                             key=lambda pair: pair[1].id == self.model.selected_group_id)
+        for number, group in group_order:
             rect = self.group_rect(group.id)
             if rect.isNull():
                 continue
@@ -298,12 +304,10 @@ class PanelPreviewRenderer:
             base.setAlphaF(max(0.20, min(0.88, group.appearance.background_opacity)))
             painter.setBrush(base)
             selected = group.id == self.model.selected_group_id
-            painter.setPen(QPen(QColor("#f0b7d5" if selected else "#9a9a9a"), 2 if selected else 1))
+            painter.setPen(QPen(QColor("#9de5d0" if selected else "#92a9b7"), 2 if selected else 1))
             painter.drawRoundedRect(rect, 10, 10)
             painter.setPen(QColor("#ffffff"))
-            screen_label = screens.get(group.screen_id)
-            label = str(index + 1) if screen_label is None else str(index + 1)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(number))
 
     def _paint_selected_group_detail(self, painter: QPainter) -> None:
         detail_rect = self.selected_panel_detail_rect()
@@ -314,7 +318,7 @@ class PanelPreviewRenderer:
         base = QColor(group.appearance.background_color or "#4B5563")
         base.setAlphaF(max(0.20, min(0.88, group.appearance.background_opacity)))
         painter.setBrush(base)
-        painter.setPen(QPen(QColor("#f0b7d5"), 1))
+        painter.setPen(QPen(QColor("#9de5d0"), 1))
         painter.drawRoundedRect(detail_rect, 10, 10)
 
         font = painter.font()
@@ -348,7 +352,7 @@ class PanelPreviewRenderer:
             checked = tab_id == self.model.selected_tab_id or (
                 not self.model.selected_tab_id and tab_id == group.active_tab_id
             )
-            painter.setBrush(QColor("#d99abd" if checked else "#3a3a3a"))
+            painter.setBrush(QColor("#9de5d0" if checked else "#30414e"))
             painter.setPen(QPen(QColor("#ffffff" if checked else "#666666"), 1))
             painter.drawRoundedRect(tab_rect, 6, 6)
             painter.setPen(QColor("#111111" if checked else "#ffffff"))

@@ -68,6 +68,7 @@ from desktop_tidy.ui.settings_components import (
     SettingsActionBar,
     SettingsNavigationDelegate,
     SettingsPageHeader,
+    SettingsSection,
 )
 from desktop_tidy.ui.settings_history import HistoryDetailPane, HistoryListRow
 from desktop_tidy.ui.panel_preview import (
@@ -156,269 +157,51 @@ _HOME_DEFAULT_MODULE_HEIGHTS = {
 }
 SETTINGS_CONTROL_MIN_HEIGHT = 24
 _SETTINGS_WINDOW_STYLE = """
-QWidget#DesktopCleanerSettings {
-    background: rgba(9, 11, 15, 214);
-    color: #F8FAFC;
-}
-QWidget#SettingsTitleBar {
-    background: rgba(24, 27, 33, 238);
-    border: 1px solid rgba(255, 255, 255, 34);
-    border-radius: 12px;
-}
-QLabel#SettingsTitleIcon {
-    background: rgba(217, 154, 189, 44);
-    border: 1px solid rgba(217, 154, 189, 92);
-    border-radius: 8px;
-    padding: 4px;
-}
-QLabel#SettingsTitleText {
-    color: #F8FAFC;
-    font-weight: 700;
-    font-size: 15px;
-    letter-spacing: 0px;
-}
-QPushButton#SettingsTitleButton {
-    background: rgba(255, 255, 255, 28);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 26);
-    border-radius: 10px;
-    font-size: 15px;
-    padding: 0;
-}
-QPushButton#SettingsCloseButton {
-    background: rgba(255, 255, 255, 28);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 26);
-    border-radius: 10px;
-    font-size: 15px;
-    padding: 0;
-}
-QPushButton#SettingsTitleButton:hover {
-    background: rgba(255, 255, 255, 44);
-    border-color: rgba(255, 255, 255, 70);
-}
-QPushButton#SettingsTitleButton:pressed {
-    background: rgba(217, 154, 189, 150);
-    color: #FFFFFF;
-}
-QPushButton#SettingsCloseButton:pressed {
-    background: rgba(232, 93, 117, 220);
-    color: #FFFFFF;
-}
-QPushButton#SettingsCloseButton:hover {
-    background: rgba(232, 93, 117, 190);
-    color: #FFFFFF;
-}
-QWidget#SettingsContentHost,
-QStackedWidget#SettingsPages,
-QWidget#SettingsPageHeader,
-QWidget#DesktopCleanerSettings QScrollArea {
-    background: transparent;
-    border: none;
-}
-QListWidget#SettingsNavigation {
-    background: rgba(22, 25, 31, 224);
-    border: 1px solid rgba(255, 255, 255, 26);
-    border-radius: 10px;
-    outline: none;
-    padding: 4px;
-}
-QListWidget#SettingsNavigation::item {
-    background: transparent;
-    border: none;
-}
-QWidget#DesktopCleanerSettings QListWidget,
-QWidget#DesktopCleanerSettings QPlainTextEdit {
-    background: rgba(30, 33, 40, 226);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 30);
-    border-radius: 8px;
-    selection-color: #F8FAFC;
-    selection-background-color: rgba(217, 154, 189, 78);
-}
-QWidget#DesktopCleanerSettings QListWidget::item:hover {
-    background: rgba(255, 255, 255, 20);
-}
-QWidget#DesktopCleanerSettings QListWidget::item:selected {
-    background: rgba(217, 154, 189, 36);
-    color: #F8FAFC;
-}
-QWidget#DesktopCleanerSettings QGroupBox {
-    background: rgba(29, 32, 39, 224);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 28);
-    border-radius: 9px;
-    margin-top: 9px;
-    padding-top: 4px;
-}
-QWidget#DesktopCleanerSettings QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 5px;
-    color: #F3F4F6;
-    font-weight: 600;
-}
-QLabel#SettingsPageTitle {
-    color: #F8FAFC;
-    font-size: 20px;
-    font-weight: 700;
-}
-QLabel#SettingsPageDescription,
-QLabel#SettingsSectionDescription,
-QLabel#HistoryRowTimestamp,
-QLabel#HistoryRowSummary,
-QLabel#HistoryDetailMeta,
-QLabel#HistoryEmptyState {
-    color: #AEB4C0;
-}
-QLabel#HistoryEmptyState {
-    padding: 24px;
-}
-QLabel#SettingsSectionTitle,
-QLabel#HistoryRowTitle,
-QLabel#HistoryDetailTitle {
-    color: #F3F4F6;
-    font-weight: 600;
-}
-QFrame#SettingsSection,
-QFrame#HistoryDetailPane {
-    background: rgba(29, 32, 39, 224);
-    border: 1px solid rgba(255, 255, 255, 28);
-    border-radius: 9px;
-}
-QFrame#HistoryListRow {
-    background: rgba(31, 34, 41, 210);
-    border: 1px solid rgba(255, 255, 255, 24);
-    border-radius: 8px;
-}
-QFrame#HistoryListRow:hover {
-    background: rgba(39, 42, 50, 226);
-    border-color: rgba(255, 255, 255, 46);
-}
-QFrame#HistoryListRow[selected="true"] {
-    background: rgba(217, 154, 189, 30);
-    border-color: rgba(217, 154, 189, 128);
-}
-QFrame#HomeModuleSettingsRow {
-    background: rgba(255, 255, 255, 10);
-    border: 1px solid rgba(255, 255, 255, 18);
-    border-radius: 7px;
-}
-QLabel#HistoryRowPreview,
-QLabel#HistoryDetailPreview {
-    background: #15171C;
-    border: 1px solid rgba(255, 255, 255, 24);
-    border-radius: 6px;
-}
-QFrame#SettingsActionBar {
-    background: rgba(23, 26, 32, 238);
-    border: 1px solid rgba(255, 255, 255, 30);
-    border-radius: 10px;
-}
-QLabel#SettingsStatusLabel {
-    color: #AEB4C0;
-}
-QLabel#SettingsStatusLabel[state="dirty"] {
-    color: #F2C4DB;
-}
-QLabel#SettingsStatusLabel[state="error"] {
-    color: #F59EAE;
-}
-QPushButton[variant="primary"] {
-    background: rgba(217, 154, 189, 210);
-    color: #111318;
-    border-color: rgba(242, 196, 219, 220);
-    font-weight: 700;
-    min-width: 76px;
-}
-QPushButton[variant="secondary"] {
-    background: rgba(255, 255, 255, 20);
-}
-QWidget#DesktopCleanerSettings QLabel,
-QWidget#DesktopCleanerSettings QCheckBox {
-    color: #F8FAFC;
-    background: transparent;
-}
-QWidget#DesktopCleanerSettings QPushButton,
-QWidget#DesktopCleanerSettings QComboBox,
-QWidget#DesktopCleanerSettings QLineEdit,
-QWidget#DesktopCleanerSettings QSpinBox {
-    background: rgba(43, 47, 55, 236);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 42);
-    border-radius: 7px;
-    padding: 4px 8px;
-    min-height: __SETTINGS_CONTROL_MIN_HEIGHT__px;
-}
-QWidget#DesktopCleanerSettings QSpinBox::up-button,
-QWidget#DesktopCleanerSettings QSpinBox::down-button {
-    subcontrol-origin: border;
-    width: 26px;
-    background: rgba(61, 66, 76, 242);
-    border-left: 1px solid rgba(255, 255, 255, 42);
-}
-QWidget#DesktopCleanerSettings QSpinBox::up-button {
-    subcontrol-position: top right;
-    border-top-right-radius: 8px;
-}
-QWidget#DesktopCleanerSettings QSpinBox::down-button {
-    subcontrol-position: bottom right;
-    border-bottom-right-radius: 8px;
-}
-QWidget#DesktopCleanerSettings QSpinBox::up-button:hover,
-QWidget#DesktopCleanerSettings QSpinBox::down-button:hover {
-    background: rgba(217, 154, 189, 200);
-}
-QWidget#DesktopCleanerSettings QSpinBox::up-button:pressed,
-QWidget#DesktopCleanerSettings QSpinBox::down-button:pressed {
-    background: rgba(217, 154, 189, 240);
-}
-QWidget#DesktopCleanerSettings QSpinBox::up-arrow {
-    image: none;
-    width: 0px;
-    height: 0px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-bottom: 7px solid #F8FAFC;
-}
-QWidget#DesktopCleanerSettings QSpinBox::down-arrow {
-    image: none;
-    width: 0px;
-    height: 0px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 7px solid #F8FAFC;
-}
-QWidget#DesktopCleanerSettings QPushButton:hover {
-    background: rgba(61, 66, 76, 242);
-    border-color: rgba(255, 255, 255, 74);
-}
-QWidget#DesktopCleanerSettings QPushButton[variant="primary"]:hover {
-    background: rgba(232, 181, 210, 232);
-    color: #111318;
-}
-QWidget#DesktopCleanerSettings QPushButton:pressed {
-    background: rgba(217, 154, 189, 220);
-    color: #111318;
-}
-QWidget#DesktopCleanerSettings QPushButton:checked {
-    background: rgba(217, 154, 189, 120);
-    color: #F8FAFC;
-    border-color: rgba(217, 154, 189, 220);
-}
-QWidget#DesktopCleanerSettings QLineEdit:focus,
-QWidget#DesktopCleanerSettings QComboBox:focus,
-QWidget#DesktopCleanerSettings QSpinBox:focus {
-    border-color: rgba(217, 154, 189, 190);
-    color: #F8FAFC;
-}
-QWidget#DesktopCleanerSettings QPushButton:disabled,
-QWidget#DesktopCleanerSettings QComboBox:disabled,
-QWidget#DesktopCleanerSettings QLineEdit:disabled {
-    color: rgba(248, 250, 252, 90);
-    background: rgba(43, 47, 55, 120);
-    border-color: rgba(255, 255, 255, 20);
-}
+QWidget#DesktopCleanerSettings { color: #e5eef5; font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; }
+QWidget#DesktopCleanerSettings QLabel, QWidget#DesktopCleanerSettings QCheckBox { background: transparent; color: #e4edf4; border: none; }
+QWidget#SettingsTitleBar { background: transparent; border: none; }
+QLabel#SettingsTitleText { font-size: 17px; font-weight: 650; }
+QWidget#DesktopCleanerSettings QLabel#SettingsPageTitle { font-size: 24px; font-weight: 700; color: #f4f8fa; }
+QWidget#DesktopCleanerSettings QLabel#SettingsSectionTitle { font-size: 15px; font-weight: 650; color: #dfeeee; }
+QWidget#DesktopCleanerSettings QLabel#SettingsPageDescription, QWidget#DesktopCleanerSettings QLabel#SettingsSectionDescription,
+QWidget#DesktopCleanerSettings QLabel#SettingsStatusLabel, QWidget#DesktopCleanerSettings QLabel.SettingsCaption,
+QWidget#DesktopCleanerSettings QLabel#HistoryRowTimestamp, QWidget#DesktopCleanerSettings QLabel#HistoryDetailMeta { color: #a1b7c7; }
+QWidget#DesktopCleanerSettings QLabel#SettingsStatusLabel[state="dirty"] { color: #92e0d1; }
+QWidget#DesktopCleanerSettings QLabel#SettingsStatusLabel[state="error"] { color: #f6a7a2; }
+QWidget#SettingsContentHost, QStackedWidget#SettingsPages, QWidget#DesktopCleanerSettings QScrollArea { background: transparent; border: none; }
+QWidget#DesktopCleanerSettings QListWidget, QWidget#DesktopCleanerSettings QPlainTextEdit { color: #e2ebf3; background: #17232e;
+ border: 1px solid #344552; border-radius: 6px; outline: none; padding: 3px; selection-color: #eefaf8; selection-background-color: #34594f; }
+QWidget#DesktopCleanerSettings QListWidget#SettingsNavigation { background: #1b2834; border: none; padding: 7px; border-radius: 10px; }
+QWidget#DesktopCleanerSettings QListWidget::item { padding: 4px; }
+QWidget#DesktopCleanerSettings QListWidget::item:selected { color: #d9fff4; background: #304c49; border-radius: 4px; }
+QWidget#DesktopCleanerSettings QGroupBox, QFrame#SettingsSection, QFrame#HistoryDetailPane {
+ background: #1d2a36; color: #edf3f7; border: 1px solid #354653; border-radius: 9px; }
+QWidget#DesktopCleanerSettings QGroupBox { margin-top: 12px; padding: 9px 4px 4px; }
+QWidget#DesktopCleanerSettings QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #a9d8cb; }
+QFrame#HomeModuleSettingsRow, QFrame#HistoryListRow { background: #243340; border-radius: 6px; }
+QFrame#HistoryListRow[selected="true"] { background: #2c4944; }
+QFrame#SettingsActionBar { background: #192530; border-top: 1px solid #384652; }
+QWidget#DesktopCleanerSettings QPushButton, QWidget#DesktopCleanerSettings QComboBox,
+QWidget#DesktopCleanerSettings QSpinBox, QWidget#DesktopCleanerSettings QLineEdit,
+QWidget#DesktopCleanerSettings QTimeEdit, QWidget#DesktopCleanerSettings QDateEdit {
+ color: #e6edf2; background: #2a3946; border: 1px solid #425360; border-radius: 5px; padding: 3px 9px;
+ min-height: __SETTINGS_CONTROL_MIN_HEIGHT__px; }
+QWidget#DesktopCleanerSettings QPushButton:hover { background: #354957; border-color: #6d8992; }
+QWidget#DesktopCleanerSettings QPushButton:checked { color: #dcfff4; background: #33584f; border-color: #6fae9f; }
+QWidget#DesktopCleanerSettings QPushButton:disabled { color: #83949f; background: #25323d; border-color: #34424d; }
+QWidget#DesktopCleanerSettings QPushButton[variant="primary"] { background: #9cddca; color: #102d28; font-weight: 700; border-color: #a9e8d7; padding: 4px 17px; }
+QWidget#DesktopCleanerSettings QPushButton[variant="primary"]:hover { background: #b6ecdd; }
+QWidget#DesktopCleanerSettings QPushButton#SettingsTitleButton, QWidget#DesktopCleanerSettings QPushButton#SettingsCloseButton { background: transparent; border: none; padding: 0; }
+QWidget#DesktopCleanerSettings QPushButton#SettingsTitleButton:hover { background: #344552; }
+QWidget#DesktopCleanerSettings QPushButton#SettingsCloseButton:hover { background: #934951; }
+QWidget#DesktopCleanerSettings QComboBox:focus, QWidget#DesktopCleanerSettings QLineEdit:focus, QWidget#DesktopCleanerSettings QSpinBox:focus { border-color: #8fd2c1; }
+QWidget#DesktopCleanerSettings QSlider::groove:horizontal { background: #394b58; height: 4px; border-radius: 2px; }
+QWidget#DesktopCleanerSettings QSlider::sub-page:horizontal { background: #8bcdbb; border-radius: 2px; }
+QWidget#DesktopCleanerSettings QSlider::handle:horizontal { background: #b7ebdb; width: 12px; margin: -4px 0; border-radius: 6px; }
+QWidget#DesktopCleanerSettings QScrollBar:vertical { width: 7px; margin: 0; background: transparent; }
+QWidget#DesktopCleanerSettings QScrollBar::handle:vertical { background: #536978; min-height: 22px; border-radius: 3px; }
+QWidget#DesktopCleanerSettings QScrollBar::add-line:vertical, QWidget#DesktopCleanerSettings QScrollBar::sub-line:vertical { height: 0; }
+QWidget#DesktopCleanerSettings QScrollBar::add-page:vertical, QWidget#DesktopCleanerSettings QScrollBar::sub-page:vertical { background: transparent; }
 """.replace("__SETTINGS_CONTROL_MIN_HEIGHT__", str(SETTINGS_CONTROL_MIN_HEIGHT))
 
 
@@ -884,10 +667,10 @@ class PanelListDelegate(QStyledItemDelegate):
         rect = option.rect.adjusted(4, 3, -4, -3)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#3a3a3a" if selected else "#2b2b2b"))
+        painter.setBrush(QColor("#314c48" if selected else "#202f3b"))
         painter.drawRoundedRect(rect, 6, 6)
         if selected:
-            painter.setBrush(QColor("#f0a8cf"))
+            painter.setBrush(QColor("#9cddca"))
             painter.drawRoundedRect(rect.adjusted(0, 6, -rect.width() + 4, -6), 2, 2)
         count = str(index.data(_PANEL_COUNT_ROLE) or "")
         count_width = 34 if count else 0
@@ -905,7 +688,7 @@ class PanelListDelegate(QStyledItemDelegate):
         painter.restore()
 
     def sizeHint(self, option, index) -> QSize:  # type: ignore[no-untyped-def]
-        return QSize(220, 42)
+        return QSize(110, 38)
 
 
 def _history_reason_label(reason: str) -> str:
@@ -1165,7 +948,7 @@ class SettingsWindow(QWidget):
         self.setStyleSheet(_SETTINGS_WINDOW_STYLE)
         self.setWindowTitle("设置")
         self.setMinimumSize(720, 480)
-        self.resize(820, 600)
+        self.resize(1040, 740)
         self.setMouseTracking(True)
         self._resize_active = False
         self._resize_edges = (False, False, False, False)
@@ -1431,7 +1214,7 @@ class SettingsWindow(QWidget):
         rect = self.rect().adjusted(1, 1, -1, -1)
         path = QPainterPath()
         path.addRoundedRect(rect, 18, 18)
-        painter.fillPath(path, QColor(9, 11, 15, 214))
+        painter.fillPath(path, QColor("#141d27"))
         pen = QPen(QColor(255, 255, 255, 40))
         pen.setWidth(1)
         painter.setPen(pen)
@@ -1453,8 +1236,8 @@ class SettingsWindow(QWidget):
             else QBoxLayout.Direction.LeftToRight
         )
         if hasattr(self, "_panel_management_body"):
-            self._panel_management_body.setDirection(direction)
-            self._panel_group_list.setMaximumHeight(180 if compact else 16777215)
+            stacked = available < 630
+            self._panel_management_body.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         if hasattr(self, "_rules_body_layout"):
             self._rules_body_layout.setDirection(direction)
             self._rule_list.setMaximumHeight(170 if compact else 16777215)
@@ -1610,33 +1393,34 @@ class SettingsWindow(QWidget):
         layout.setSpacing(10)
         layout.addWidget(
             SettingsPageHeader(
-                "面板",
-                "管理桌面面板、标签和视觉样式。",
+                "桌面面板",
+                "选择面板以调整位置、标签和外观。",
                 page,
             )
         )
         body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._panel_management_body = body
         body.setSpacing(12)
-        left = QVBoxLayout()
-        left.addWidget(QLabel("面板列表", page))
+        monitor = SettingsSection("显示器布局", parent=page)
+        inventory = SettingsSection("面板与标签", parent=page)
+        body.addWidget(monitor, stretch=3)
+        body.addWidget(inventory, stretch=2)
+        left = inventory.content_layout
         self._panel_group_list = QListWidget(page)
         self._panel_group_list.setItemDelegate(PanelListDelegate(self._panel_group_list))
         self._panel_group_list.currentRowChanged.connect(self._select_panel_group_row)
         self._panel_group_list.itemDoubleClicked.connect(self._rename_panel_from_item)
-        left.addWidget(self._panel_group_list, stretch=1)
-        body.addLayout(left, stretch=1)
+        self._panel_group_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._panel_group_list.setMinimumHeight(64)
+        self._panel_group_list.setMaximumHeight(100)
+        left.addWidget(self._panel_group_list)
 
-        right = QVBoxLayout()
-        self._management_add_button = QPushButton("+", page)
+        self._management_add_button = QPushButton("新建", page)
         self._management_add_button.setToolTip("新建面板或标签")
-        self._management_delete_button = QPushButton("", page)
-        self._management_delete_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon)
-        )
+        self._management_delete_button = QPushButton("删除", page)
         self._management_delete_button.setToolTip("删除当前选中的面板或标签")
-        self._management_add_button.setFixedSize(42, 30)
-        self._management_delete_button.setFixedSize(42, 30)
+        self._management_add_button.setFixedWidth(64)
+        self._management_delete_button.setFixedWidth(64)
         self._management_add_button.clicked.connect(self._request_management_add)
         self._management_delete_button.clicked.connect(self._request_management_delete)
         self._panel_inline_editor = QLineEdit(page)
@@ -1646,9 +1430,9 @@ class SettingsWindow(QWidget):
         actions.addWidget(self._management_add_button)
         actions.addWidget(self._management_delete_button)
         actions.addStretch(1)
-        right.addLayout(actions)
         self._panel_summary_label = QLabel("", page)
-        right.addWidget(self._panel_summary_label)
+        self._panel_summary_label.setProperty("class", "SettingsCaption")
+        monitor.content_layout.addWidget(self._panel_summary_label)
         self._panel_layout_preview = PanelPreviewWidget(
             self._config,
             self._screen_infos,
@@ -1664,17 +1448,23 @@ class SettingsWindow(QWidget):
         self._panel_layout_preview.group_geometry_changed.connect(
             self.management_group_geometry_changed.emit
         )
-        right.addWidget(self._panel_layout_preview, stretch=1)
-        right.addWidget(QLabel("标签", page))
+        self._panel_layout_preview.setMinimumHeight(160)
+        monitor.content_layout.addWidget(self._panel_layout_preview, stretch=1)
+        left.addWidget(QLabel("当前面板的标签", page))
         self._panel_tab_list = QListWidget(page)
+        self._panel_tab_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._panel_tab_list.currentRowChanged.connect(self._select_panel_tab_row)
         self._panel_tab_list.itemClicked.connect(self._select_panel_tab_item)
         self._panel_tab_list.itemDoubleClicked.connect(self._rename_tab_from_item)
-        right.addWidget(self._panel_tab_list, stretch=1)
-        appearance = self._build_appearance_page()
-        right.addWidget(appearance)
-        body.addLayout(right, stretch=2)
-        layout.addLayout(body, stretch=1)
+        self._panel_tab_list.setMinimumHeight(72)
+        self._panel_tab_list.setMaximumHeight(112)
+        left.addWidget(self._panel_tab_list)
+        left.addLayout(actions)
+        layout.addLayout(body)
+        appearance = SettingsSection("所选面板外观", parent=page)
+        appearance.content_layout.addWidget(self._build_appearance_page())
+        layout.addWidget(appearance)
+        layout.addStretch()
         self._reload_panel_management(self._config)
         return self._scrollable_settings_page(
             page,
@@ -1764,7 +1554,7 @@ class SettingsWindow(QWidget):
                 continue
             marker = "当前 · " if tab.id == group.active_tab_id else ""
             item = QListWidgetItem(f"{marker}{tab.name}")
-            item.setSizeHint(QSize(320, 36))
+            item.setSizeHint(QSize(100, 32))
             item.setData(Qt.ItemDataRole.UserRole, tab.id)
             self._panel_tab_list.addItem(item)
         if self._panel_tab_list.count():
@@ -2826,7 +2616,7 @@ class SettingsWindow(QWidget):
         self._diagnostics_export_button.clicked.connect(
             self.diagnostics_export_requested.emit
         )
-        button_row = QHBoxLayout()
+        button_row = FlowLayout()
         button_row.addWidget(self._diagnostics_refresh_button)
         button_row.addWidget(self._diagnostics_restore_icons_button)
         button_row.addWidget(self._diagnostics_refresh_takeover_button)

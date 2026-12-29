@@ -41,7 +41,7 @@ from desktop_tidy.ui.settings_window import ScreenLayoutWidget, SettingsWindow
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry as ModularWidgetRegistry
 
 _SUPPORTED_SECTIONS = ["面板", "主标签页设置", "功能面板", "分类规则"]
-_FORBIDDEN_TERMS = ("壁纸", "归档", "移动", "AI", "同步")
+_FORBIDDEN_TERMS = ("壁纸", "归档", "移动", "同步")
 
 
 _SUPPORTED_SECTIONS = _SUPPORTED_SECTIONS + ["面板历史", "诊断与恢复", "其他"]
@@ -312,22 +312,15 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertTrue(apply_button.isEnabled())
         self.assertTrue(discard_button.isEnabled())
 
-    def test_settings_window_uses_translucent_console_shell(self) -> None:
+    def test_settings_window_uses_opaque_content_with_frameless_titlebar(self) -> None:
         window = self._make_window()
 
         self.assertEqual(window.objectName(), "DesktopCleanerSettings")
         self.assertTrue(window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
         self.assertTrue(bool(window.windowFlags() & Qt.WindowType.FramelessWindowHint))
         self.assertEqual(window.windowOpacity(), 1.0)
-        self.assertIn("rgba", window.styleSheet())
-        self.assertIn("background: rgba(9, 11, 15, 214)", window.styleSheet())
-        self.assertIn("background: rgba(30, 33, 40, 226)", window.styleSheet())
-        self.assertIn("QGroupBox", window.styleSheet())
-        self.assertIn("selection-color: #F8FAFC", window.styleSheet())
-        self.assertIn("QListWidget::item:selected", window.styleSheet())
-        self.assertIn("color: #F8FAFC", window.styleSheet())
-        self.assertIn("QWidget#SettingsTitleBar", window.styleSheet())
-        self.assertIn("SettingsTitleIcon", window.styleSheet())
+        self.assertEqual(window.grab().toImage().pixelColor(5, window.height() // 2).alpha(), 255)
+        self.assertIsNotNone(window.findChild(QLabel, "SettingsTitleIcon"))
         self.assertEqual(window._title_label.text(), "设置")
 
     def test_custom_titlebar_close_hides_settings_without_quitting(self) -> None:
@@ -460,7 +453,7 @@ class SettingsWindowTests(unittest.TestCase):
         delete_tab_spy = QSignalSpy(window.delete_item_tab_requested)
 
         self.assertNotIn("group-", window._panel_management_page_text())
-        self.assertEqual(window._management_add_button.text(), "+")
+        self.assertEqual(window._management_add_button.text(), "新建")
         self.assertEqual(window._panel_group_list.item(0).text(), "面板 1")
         self.assertIsNone(window._panel_group_list.itemWidget(window._panel_group_list.item(0)))
         self.assertEqual(

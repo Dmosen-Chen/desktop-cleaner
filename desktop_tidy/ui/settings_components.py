@@ -52,7 +52,7 @@ class SettingsNavigationDelegate(QStyledItemDelegate):
         if selected or hovered:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(
-                QColor(217, 154, 189, 46) if selected else QColor(255, 255, 255, 18)
+                QColor(58, 88, 81) if selected else QColor(255, 255, 255, 18)
             )
             painter.drawRoundedRect(item_rect, 7, 7)
 
@@ -68,7 +68,7 @@ class SettingsNavigationDelegate(QStyledItemDelegate):
         )
 
         if option.state & QStyle.StateFlag.State_HasFocus:
-            painter.setPen(QColor(232, 190, 214, 170))
+            painter.setPen(QColor(135, 204, 185, 175))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(item_rect.adjusted(1, 1, -1, -1), 7, 7)
         painter.restore()
