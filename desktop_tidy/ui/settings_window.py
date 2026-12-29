@@ -12,6 +12,7 @@ from PySide6.QtGui import (
     QCloseEvent,
     QFontMetrics,
     QIcon,
+    QImage,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -158,12 +159,51 @@ _HOME_DEFAULT_MODULE_HEIGHTS = {
     "calendar": 2,
 }
 SETTINGS_CONTROL_MIN_HEIGHT = 24
+
+# S7 semantic tokens shared across settings previews and delegates.
+S7_ACCENT = "#2aa8ff"
+S7_ACCENT_HOVER = "#4bb8ff"
+S7_ACCENT_DARK = "#1c4c70"
+S7_SURFACE = "#1b2634"
+S7_SURFACE_ALT = "#16212e"
+S7_BORDER = "#314154"
+S7_ON_SURFACE = "#edf3f7"
+S7_MUTED = "#93a1b4"
+
+
+def _settings_checkmark_image() -> str:
+    """Create the small checkmark used by checked S7 checkboxes."""
+    import os
+    import tempfile
+
+    path = os.path.join(tempfile.gettempdir(), "desktop_cleaner_s7_check.png")
+    if not os.path.exists(path):
+        image = QImage(16, 16, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(
+            QPen(
+                QColor("#ffffff"),
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        painter.drawPolyline([QPoint(4, 8), QPoint(7, 11), QPoint(12, 5)])
+        painter.end()
+        image.save(path)
+    return path.replace("\\", "/")
+
+
 _SETTINGS_WINDOW_STYLE = """
 QWidget#DesktopCleanerSettings { color: #dbe4f0; font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; }
 QWidget#DesktopCleanerSettings QLabel, QWidget#DesktopCleanerSettings QCheckBox { background: transparent; color: #dbe4f0; border: none; }
 QWidget#DesktopCleanerSettings QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px;
  border: 1px solid #4d637c; background: #223142; color: #ffffff; }
-QWidget#DesktopCleanerSettings QCheckBox::indicator:checked { background: #2aa8ff; border-color: #2aa8ff; color: #ffffff; }
+QWidget#DesktopCleanerSettings QCheckBox::indicator:checked { background: #2aa8ff; border-color: #2aa8ff;
+ image: url("__SETTINGS_CHECKMARK__"); }
 QWidget#SettingsTitleBar { background: transparent; border: none; }
 QLabel#SettingsTitleText { font-size: 14px; font-weight: 600; color: #f2f6fb; }
 QWidget#DesktopCleanerSettings QLabel#SettingsPageTitle { font-size: 26px; font-weight: 700; color: #f4f8fc; }
@@ -181,10 +221,15 @@ QWidget#DesktopCleanerSettings QListWidget::item { background: transparent; bord
 QWidget#DesktopCleanerSettings QListWidget::item:selected { color: #f2f6fb; background: transparent; }
 QWidget#DesktopCleanerSettings QGroupBox, QFrame#SettingsSection, QFrame#HistoryDetailPane {
  background: #1b2634; color: #edf3f7; border: 1px solid #314154; border-radius: 8px; }
-QWidget#DesktopCleanerSettings QGroupBox { margin-top: 16px; padding: 10px 12px 12px; }
-QWidget#DesktopCleanerSettings QGroupBox::title { subcontrol-origin: margin; left: 12px; top: 4px; padding: 0 5px; color: #eef4fb; font-weight: 650; }
+QWidget#DesktopCleanerSettings QGroupBox { margin-top: 22px; padding: 18px 12px 12px; }
+QWidget#DesktopCleanerSettings QGroupBox::title { subcontrol-origin: margin; left: 12px; top: 0px; padding: 0 5px; color: #eef4fb; font-weight: 650; }
+QWidget#DesktopCleanerSettings QGroupBox::indicator { width: 15px; height: 15px; border: 1px solid #4d637c; border-radius: 4px; background: #223142; }
+QWidget#DesktopCleanerSettings QGroupBox::indicator:checked { background: #2aa8ff; border-color: #2aa8ff; image: url("__SETTINGS_CHECKMARK__"); }
 QFrame#HomeModuleSettingsRow, QFrame#HistoryListRow { background: transparent; border-top: 1px solid #2b3a4b; border-radius: 0; }
 QFrame#HistoryListRow[selected="true"] { background: #1d334c; }
+QWidget#DesktopCleanerSettings QLabel#HistoryDetailTitle { font-size: 15px; font-weight: 650; color: #f2f6fb; }
+QWidget#DesktopCleanerSettings QLabel#HistoryDetailTags { color: #dce9f6; background: #16212e;
+ border: 1px solid #314154; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
 QFrame#SettingsActionBar { background: #233248; border: 1px solid #405875; border-radius: 10px; }
 QWidget#DesktopCleanerSettings QPushButton, QWidget#DesktopCleanerSettings QComboBox,
 QWidget#DesktopCleanerSettings QSpinBox, QWidget#DesktopCleanerSettings QLineEdit,
@@ -207,7 +252,9 @@ QWidget#DesktopCleanerSettings QScrollBar:vertical { width: 7px; margin: 0; back
 QWidget#DesktopCleanerSettings QScrollBar::handle:vertical { background: #465d78; min-height: 22px; border-radius: 3px; }
 QWidget#DesktopCleanerSettings QScrollBar::add-line:vertical, QWidget#DesktopCleanerSettings QScrollBar::sub-line:vertical { height: 0; }
 QWidget#DesktopCleanerSettings QScrollBar::add-page:vertical, QWidget#DesktopCleanerSettings QScrollBar::sub-page:vertical { background: transparent; }
-""".replace("__SETTINGS_CONTROL_MIN_HEIGHT__", str(SETTINGS_CONTROL_MIN_HEIGHT))
+""".replace("__SETTINGS_CONTROL_MIN_HEIGHT__", str(SETTINGS_CONTROL_MIN_HEIGHT)).replace(
+    "__SETTINGS_CHECKMARK__", _settings_checkmark_image()
+)
 
 
 class SettingsTitleBar(QWidget):
@@ -672,10 +719,10 @@ class PanelListDelegate(QStyledItemDelegate):
         rect = option.rect.adjusted(4, 3, -4, -3)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#314c48" if selected else "#202f3b"))
+        painter.setBrush(QColor(S7_ACCENT_DARK if selected else "#202f3b"))
         painter.drawRoundedRect(rect, 6, 6)
         if selected:
-            painter.setBrush(QColor("#9cddca"))
+            painter.setBrush(QColor(S7_ACCENT))
             painter.drawRoundedRect(rect.adjusted(0, 6, -rect.width() + 4, -6), 2, 2)
         count = str(index.data(_PANEL_COUNT_ROLE) or "")
         count_width = 34 if count else 0
@@ -743,12 +790,12 @@ class HomeLayoutPreviewWidget(QWidget):
     """Small, read-only preview of the normalized eight-column Home layout."""
 
     _COLORS = {
-        "recent": "#4E8FAF",
-        "schedule": "#D58BB0",
-        "bookmarks": "#8F78B5",
-        "calendar": "#5D9B78",
-        "weather": "#C18B4F",
-        "module_manager": "#6E7785",
+        "recent": "#31506d",
+        "schedule": "#4c6078",
+        "bookmarks": "#3c4b60",
+        "calendar": "#42586c",
+        "weather": "#344a62",
+        "module_manager": "#3a4555",
     }
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -841,10 +888,10 @@ class HomeLayoutPreviewWidget(QWidget):
             width = int(value["w"] * cell_width + (value["w"] - 1) * gap)
             height = int(value["h"] * cell_height + (value["h"] - 1) * gap)
             module_rect = QRect(x, y, max(1, width), max(1, height))
-            color = QColor(self._COLORS.get(module_id, "#6E7785"))
-            color.setAlpha(196)
+            color = QColor(self._COLORS.get(module_id, "#42586c"))
+            color.setAlpha(210)
             painter.setBrush(color)
-            painter.setPen(QPen(color.lighter(140), 1))
+            painter.setPen(QPen(QColor(90, 127, 161, 160), 1))
             painter.drawRoundedRect(module_rect, 7, 7)
             label_rect = module_rect.adjusted(8, 4, -8, -4)
             label = self._display_names.get(module_id, module_id)
@@ -854,7 +901,7 @@ class HomeLayoutPreviewWidget(QWidget):
                 Qt.TextElideMode.ElideRight,
                 max(0, label_rect.width()),
             )
-            painter.setPen(QColor("#F8FAFC"))
+            painter.setPen(QColor("#dce9f6"))
             painter.drawText(
                 label_rect,
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -1265,6 +1312,13 @@ class SettingsWindow(QWidget):
         if hasattr(self, "_rules_body_layout"):
             self._rules_body_layout.setDirection(direction)
             self._rule_list.setMaximumHeight(170 if compact else 16777215)
+        if hasattr(self, "_widget_cards_grid"):
+            columns = 3 if available >= 820 else (2 if available >= 540 else 1)
+            grid = self._widget_cards_grid
+            for column in range(3):
+                grid.setColumnStretch(column, 1 if column < columns else 0)
+            for index, card in enumerate(self._widget_cards):
+                grid.addWidget(card, index // columns, index % columns)
 
     def _target_group(self, config: Configuration | None = None):
         config = config or self._config
@@ -1435,9 +1489,11 @@ class SettingsWindow(QWidget):
         self._panel_group_list.currentRowChanged.connect(self._select_panel_group_row)
         self._panel_group_list.itemDoubleClicked.connect(self._rename_panel_from_item)
         self._panel_group_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._panel_group_list.setMinimumHeight(64)
-        self._panel_group_list.setMaximumHeight(100)
-        left.addWidget(self._panel_group_list)
+        self._panel_group_list.setMinimumHeight(84)
+        self._panel_group_list.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        left.addWidget(self._panel_group_list, stretch=1)
 
         self._management_add_button = QPushButton("新建", page)
         self._management_add_button.setToolTip("新建面板或标签")
@@ -1474,15 +1530,19 @@ class SettingsWindow(QWidget):
         )
         self._panel_layout_preview.setMinimumHeight(160)
         monitor.content_layout.addWidget(self._panel_layout_preview, stretch=1)
-        left.addWidget(QLabel("当前面板的标签", page))
+        tab_section_label = QLabel("当前面板的标签", page)
+        tab_section_label.setObjectName("SettingsSectionTitle")
+        left.addWidget(tab_section_label)
         self._panel_tab_list = QListWidget(page)
         self._panel_tab_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._panel_tab_list.currentRowChanged.connect(self._select_panel_tab_row)
         self._panel_tab_list.itemClicked.connect(self._select_panel_tab_item)
         self._panel_tab_list.itemDoubleClicked.connect(self._rename_tab_from_item)
-        self._panel_tab_list.setMinimumHeight(72)
-        self._panel_tab_list.setMaximumHeight(112)
-        left.addWidget(self._panel_tab_list)
+        self._panel_tab_list.setMinimumHeight(84)
+        self._panel_tab_list.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        left.addWidget(self._panel_tab_list, stretch=2)
         left.addLayout(actions)
         layout.addLayout(body)
         appearance = SettingsSection("所选面板外观", parent=page)
@@ -1871,6 +1931,23 @@ class SettingsWindow(QWidget):
         self._home_reduced_motion = QCheckBox("减少动效", modules_group)
         self._home_reduced_motion.setObjectName("HomeReducedMotion")
         modules_layout.addWidget(self._home_reduced_motion)
+
+        columns_header = QFrame(modules_group)
+        columns_header.setObjectName("HomeModuleSettingsHeader")
+        header_row = QHBoxLayout(columns_header)
+        header_row.setContentsMargins(8, 0, 8, 0)
+        header_row.setSpacing(6)
+        module_column = QLabel("模块", columns_header)
+        module_column.setProperty("class", "SettingsCaption")
+        header_row.addWidget(module_column, 1)
+        for title, width in (("宽度", 92), ("高度", 92), ("排序", 62)):
+            caption = QLabel(title, columns_header)
+            caption.setProperty("class", "SettingsCaption")
+            caption.setFixedWidth(width)
+            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            header_row.addWidget(caption)
+        modules_layout.addWidget(columns_header)
+
         self._home_module_controls = {}
         registry = BuiltinWidgetRegistry()
         self._home_module_order = [
@@ -1880,7 +1957,7 @@ class SettingsWindow(QWidget):
             row_host = QFrame(modules_group)
             row_host.setObjectName("HomeModuleSettingsRow")
             row = QHBoxLayout(row_host)
-            row.setContentsMargins(8, 5, 8, 5)
+            row.setContentsMargins(8, 6, 8, 6)
             row.setSpacing(6)
             toggle = QCheckBox(definition.display_name, row_host)
             toggle.setObjectName(f"HomeSettingsModuleToggle-{definition.id}")
@@ -1888,10 +1965,12 @@ class SettingsWindow(QWidget):
             width_spin.setObjectName(f"HomeSettingsModuleWidth-{definition.id}")
             width_spin.setRange(definition.layout_min_w, definition.layout_max_w)
             width_spin.setSuffix(" 宽")
+            width_spin.setFixedWidth(92)
             height_spin = QSpinBox(row_host)
             height_spin.setObjectName(f"HomeSettingsModuleHeight-{definition.id}")
             height_spin.setRange(definition.layout_min_h, definition.layout_max_h)
             height_spin.setSuffix(" 高")
+            height_spin.setFixedWidth(92)
             up_button = QPushButton("", row_host)
             up_button.setObjectName(f"HomeSettingsModuleUp-{definition.id}")
             up_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowUp))
@@ -1900,8 +1979,8 @@ class SettingsWindow(QWidget):
             down_button.setObjectName(f"HomeSettingsModuleDown-{definition.id}")
             down_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowDown))
             down_button.setToolTip("下移模块")
-            up_button.setFixedSize(32, 30)
-            down_button.setFixedSize(32, 30)
+            up_button.setFixedSize(28, 28)
+            down_button.setFixedSize(28, 28)
             up_button.clicked.connect(
                 lambda _checked=False, module_id=definition.id: self._move_home_settings_module(module_id, -1)
             )
@@ -2536,12 +2615,20 @@ class SettingsWindow(QWidget):
         registry = BuiltinWidgetRegistry()
         cards_host = QWidget(page)
         cards_host.setObjectName("WidgetCatalog")
-        cards_flow = FlowLayout(cards_host, spacing=10)
-        for definition in registry.available_standalone_widgets():
+        cards_grid = QGridLayout(cards_host)
+        cards_grid.setContentsMargins(0, 0, 0, 0)
+        cards_grid.setSpacing(10)
+        for column in range(3):
+            cards_grid.setColumnStretch(column, 1)
+        self._widget_cards_grid = cards_grid
+        self._widget_cards: list[QFrame] = []
+        definitions = registry.available_standalone_widgets()
+        for index, definition in enumerate(definitions):
             card = self._build_widget_definition_card(definition, cards_host)
             if definition.id == "clock":
                 self._clock_widget_card = card
-            cards_flow.addWidget(card)
+            self._widget_cards.append(card)
+            cards_grid.addWidget(card, index // 3, index % 3)
         layout.addWidget(cards_host)
         layout.addStretch(1)
         return self._scrollable_settings_page(
@@ -2554,31 +2641,34 @@ class SettingsWindow(QWidget):
         definition: WidgetDefinition,
         parent: QWidget,
     ) -> QFrame:
-        visual = definition.visual
         card = QFrame(parent)
         card.setObjectName("WidgetDefinitionCard")
-        card.setMinimumSize(280, 172)
-        card.setMaximumSize(360, 172)
-        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        card.setMinimumWidth(0)
+        card.setFixedHeight(158)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         card.setFrameShape(QFrame.Shape.NoFrame)
         card.setStyleSheet(
             "QFrame#WidgetDefinitionCard { "
-            f"background: {visual.card_background}; border: 1px solid rgba(255, 255, 255, 30); "
+            f"background: {S7_SURFACE}; border: 1px solid {S7_BORDER}; "
             "border-radius: 8px; }"
             "QFrame#WidgetDefinitionCard:hover { "
-            f"border-color: {visual.accent_color}; }}"
-            "QFrame#WidgetDefinitionCard QLabel { color: #ffffff; background: transparent; }"
+            f"border-color: {S7_ACCENT}; }}"
+            f"QFrame#WidgetDefinitionCard QLabel {{ color: {S7_ON_SURFACE}; background: transparent; }}"
             "QFrame#WidgetDefinitionCard QPushButton { "
-            f"background: {visual.accent_color}; color: #111111; "
-            "border-radius: 7px; font-weight: 700; }"
+            f"background: {S7_ACCENT}; color: #ffffff; "
+            "border-radius: 6px; font-weight: 700; }"
+            "QFrame#WidgetDefinitionCard QPushButton:hover { "
+            f"background: {S7_ACCENT_HOVER}; }}"
         )
         card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(10, 9, 10, 10)
+        card_layout.setSpacing(8)
         header = QHBoxLayout()
         header.addWidget(QLabel(definition.display_name, card))
         header.addStretch(1)
         button = QPushButton("+", card)
         button.setObjectName(f"AddWidgetPanel-{definition.id}")
-        button.setFixedSize(34, 30)
+        button.setFixedSize(30, 26)
         button.setToolTip(f"创建独立{definition.display_name}")
         button.clicked.connect(
             lambda _checked=False, widget_id=definition.id: self.add_widget_panel_requested.emit(widget_id)
@@ -2589,11 +2679,12 @@ class SettingsWindow(QWidget):
         card_layout.addLayout(header)
         preview = QLabel(f"{definition.preview_title}\n{definition.preview_body}", card)
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview.setFixedHeight(92)
+        preview.setWordWrap(True)
+        preview.setFixedHeight(88)
         preview.setStyleSheet(
-            f"font-size: 24px; font-weight: 700; color: {visual.foreground}; "
-            f"background: {visual.background}; "
-            "border-radius: 7px; padding: 12px;"
+            f"font-size: 13px; font-weight: 500; color: {S7_ON_SURFACE}; "
+            f"background: {S7_SURFACE_ALT}; border: 1px solid {S7_BORDER}; "
+            "border-radius: 6px; padding: 6px;"
         )
         if definition.id == "clock":
             self._clock_widget_preview = preview
@@ -2825,6 +2916,7 @@ class SettingsWindow(QWidget):
     def set_history_snapshots(self, snapshots: list[object]) -> None:
         self._history_snapshots = list(snapshots)
         self._rebuild_history_list(self._history_snapshots)
+        self._history_scroll.verticalScrollBar().setValue(0)
         self._reflow_history_grid_if_needed()
 
     def _rebuild_history_list(self, snapshots: list[object]) -> None:
@@ -2884,10 +2976,22 @@ class SettingsWindow(QWidget):
             self._history_scroll.setMinimumWidth(500)
             self._history_detail.setMinimumWidth(360)
             self._history_detail.setMaximumHeight(16777215)
+            self._history_detail.setSizePolicy(
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+            )
+            self._history_content_layout.setAlignment(
+                self._history_detail, Qt.AlignmentFlag.AlignTop
+            )
         else:
             self._history_scroll.setMinimumWidth(0)
             self._history_detail.setMinimumWidth(0)
             self._history_detail.setMaximumHeight(360)
+            self._history_detail.setSizePolicy(
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+            )
+            self._history_content_layout.setAlignment(
+                self._history_detail, Qt.AlignmentFlag.AlignTop
+            )
 
     def history_layout_direction(self) -> str:
         if not hasattr(self, "_history_content_layout"):
@@ -2948,7 +3052,7 @@ class SettingsWindow(QWidget):
     def _layout_preview_icon(self, snapshot: object, size: QSize | None = None) -> QIcon:
         size = size or getattr(self, "_history_card_preview_size", QSize(160, 90))
         pixmap = QPixmap(size)
-        pixmap.fill(QColor("#191919"))
+        pixmap.fill(QColor("#13202c"))
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         config = getattr(snapshot, "configuration", None)
@@ -3201,7 +3305,7 @@ class SettingsWindow(QWidget):
             button.setStyleSheet(
                 "QPushButton { padding: 4px 18px; }"
                 + (
-                    "QPushButton { background: #d99abd; color: #111111; border: 1px solid #f2c4db; }"
+                    f"QPushButton {{ background: {S7_ACCENT}; color: #ffffff; border: 1px solid {S7_ACCENT_HOVER}; }}"
                     if checked
                     else ""
                 )
@@ -3491,7 +3595,7 @@ class SettingsWindow(QWidget):
         for color, button in self._color_swatch_buttons.items():
             checked = color.lower() == self._selected_color.lower()
             button.setChecked(checked)
-            border = "#ffffff" if checked else "#666666"
+            border = S7_ACCENT if checked else "#3b4e64"
             button.setStyleSheet(
                 f"QPushButton {{ background: {color}; border: 2px solid {border}; "
                 "border-radius: 6px; }"
@@ -3514,7 +3618,7 @@ class SettingsWindow(QWidget):
         for color, button in self._group_accent_swatch_buttons.items():
             checked = color.upper() == selected
             button.setChecked(checked)
-            border = "#ffffff" if checked else "#666666"
+            border = S7_ACCENT if checked else "#3b4e64"
             button.setStyleSheet(
                 f"QPushButton {{ background: {color}; border: 2px solid {border}; "
                 "border-radius: 6px; }"

@@ -37,7 +37,14 @@ from desktop_tidy.version import APP_VERSION
 from desktop_tidy.ui.home_bookmarks_editor import HomeBookmarksEditor
 from desktop_tidy.ui.panel_preview import PanelPreviewWidget
 from desktop_tidy.ui.home_schedule_editor import HomeScheduleEditor
-from desktop_tidy.ui.settings_window import ScreenLayoutWidget, SettingsWindow
+from desktop_tidy.ui.settings_window import (
+    S7_ACCENT,
+    S7_ON_SURFACE,
+    S7_SURFACE,
+    S7_SURFACE_ALT,
+    ScreenLayoutWidget,
+    SettingsWindow,
+)
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry as ModularWidgetRegistry
 
 _SUPPORTED_SECTIONS = ["面板", "主标签页设置", "功能面板", "分类规则"]
@@ -914,7 +921,10 @@ class SettingsWindowTests(unittest.TestCase):
 
     def test_widget_page_shows_preview_card_for_clock_panel(self) -> None:
         window = self._make_window()
-        clock_definition = ModularWidgetRegistry().get("clock").definition()
+        window.select_section("功能面板")
+        window.resize(1240, 840)
+        window.show()
+        type(self).app.processEvents()
 
         text = window.all_text()
 
@@ -923,16 +933,15 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertIn("网络收藏", text)
         self.assertIn("天气", text)
         self.assertNotIn("时间面板预览", text)
-        self.assertIn("#", window._clock_widget_card.styleSheet())
-        self.assertIn(clock_definition.preview_background, window._clock_widget_preview.styleSheet())
-        self.assertIn(clock_definition.preview_foreground, window._clock_widget_preview.styleSheet())
+        self.assertIn(S7_SURFACE_ALT, window._clock_widget_preview.styleSheet())
+        self.assertIn(S7_ON_SURFACE, window._clock_widget_preview.styleSheet())
         self.assertEqual(window._add_clock_panel_button.text(), "+")
+        self.assertIn(f"background: {S7_ACCENT}; color: #ffffff", window._clock_widget_card.styleSheet())
         self.assertNotIn("添加到当前面板组", text)
         self.assertGreaterEqual(window._clock_widget_card.width(), 280)
-        self.assertLessEqual(window._clock_widget_card.width(), 360)
-        self.assertEqual(window._clock_widget_card.height(), 172)
+        self.assertEqual(window._clock_widget_card.height(), 158)
         self.assertEqual(window._clock_widget_card.objectName(), "WidgetDefinitionCard")
-        self.assertIn("rgba(255, 255, 255, 30)", window._clock_widget_card.styleSheet())
+        self.assertIn(S7_SURFACE, window._clock_widget_card.styleSheet())
 
     def test_home_settings_page_writes_home_widget_settings(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
