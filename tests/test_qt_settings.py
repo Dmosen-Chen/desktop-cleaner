@@ -12,23 +12,39 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QStackedWidget,
+    QWidget,
+)
 
 from desktop_tidy.domain.defaults import build_default_configuration
 from desktop_tidy.domain.models import PanelGeometry
 from desktop_tidy.domain.workspace import WorkspaceModel
 from desktop_tidy.persistence.ui_preferences import UiPreferences
 from desktop_tidy.services.screens import ScreenInfo
+from desktop_tidy.services.weather import WeatherLocation
 from desktop_tidy.version import APP_VERSION
+from desktop_tidy.ui.home_bookmarks_editor import HomeBookmarksEditor
 from desktop_tidy.ui.panel_preview import PanelPreviewWidget
+from desktop_tidy.ui.home_schedule_editor import HomeScheduleEditor
 from desktop_tidy.ui.settings_window import ScreenLayoutWidget, SettingsWindow
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry as ModularWidgetRegistry
 
-_SUPPORTED_SECTIONS = ["面板", "分类规则"]
-_FORBIDDEN_TERMS = ("壁纸", "归档", "移动", "搜索", "AI", "同步")
+_SUPPORTED_SECTIONS = ["面板", "主标签页设置", "功能面板", "分类规则"]
+_FORBIDDEN_TERMS = ("壁纸", "归档", "移动", "AI", "同步")
 
 
-_SUPPORTED_SECTIONS = _SUPPORTED_SECTIONS + ["面板历史", "主标签页设置", "功能面板", "诊断与恢复", "其他"]
+_SUPPORTED_SECTIONS = _SUPPORTED_SECTIONS + ["面板历史", "诊断与恢复", "其他"]
 
 
 class SettingsWindowTests(unittest.TestCase):
@@ -120,8 +136,181 @@ class SettingsWindowTests(unittest.TestCase):
 
         self.assertTrue(window.select_section("主标签页设置"))
         self.assertEqual(window.current_section_name(), "主标签页设置")
+
+    def test_home_settings_are_split_into_focused_sections(self) -> None:
+        window = self._make_window()
+        self.assertTrue(window.select_section("主标签页设置"))
+        window.show()
+        type(self).app.processEvents()
+
+        stack = window.findChild(QStackedWidget, "HomeSettingsSectionStack")
+        layout_button = window.findChild(QPushButton, "HomeSettingsSection-layout")
+        schedule_button = window.findChild(
+            QPushButton,
+            "HomeSettingsSection-schedule",
+        )
+        content_button = window.findChild(
+            QPushButton,
+            "HomeSettingsSection-content",
+        )
+
+        self.assertIsNotNone(stack)
+        self.assertEqual(stack.count(), 3)
+        self.assertEqual(stack.currentIndex(), 0)
+        self.assertTrue(layout_button.isChecked())
+
+        schedule_button.click()
+        type(self).app.processEvents()
+        self.assertEqual(stack.currentIndex(), 1)
+        self.assertTrue(window._home_schedule_editor.isVisible())
+
+        content_button.click()
+        type(self).app.processEvents()
+        self.assertEqual(stack.currentIndex(), 2)
+        self.assertTrue(window._home_bookmarks_editor.isVisible())
+        self.assertTrue(window._home_weather_city_input.isVisible())
+
+    def test_home_layout_preview_updates_before_settings_are_saved(self) -> None:
+        config = build_default_configuration(r"D:\Preview\Desktop")
+        home_tab = WorkspaceModel(config).ensure_home_tab()
+        window = SettingsWindow(config)
+        preview = window.findChild(QWidget, "HomeLayoutPreview")
+        recent_width = window.findChild(QSpinBox, "HomeSettingsModuleWidth-recent")
+        weather_toggle = window.findChild(QCheckBox, "HomeSettingsModuleToggle-weather")
+
+        self.assertIsNotNone(preview)
+        before_saved = deepcopy(home_tab.widget_settings)
+        new_width = 3 if recent_width.value() != 3 else 4
+        recent_width.setValue(new_width)
+        weather_toggle.setChecked(True)
+        type(self).app.processEvents()
+
+        self.assertEqual(preview.layout_snapshot()["recent"]["w"], new_width)
+        self.assertIn("weather", preview.visible_module_ids())
+        self.assertEqual(home_tab.widget_settings, before_saved)
+
+    def test_long_settings_pages_scroll_without_inflating_window_minimum_height(self) -> None:
+        window = self._make_window()
+
+        home_scroll = window.findChild(QScrollArea, "HomeSettingsPageScroll")
+        widgets_scroll = window.findChild(QScrollArea, "WidgetSettingsPageScroll")
+
+        self.assertIsNotNone(home_scroll)
+        self.assertIsNotNone(widgets_scroll)
+        self.assertLessEqual(window._pages.minimumSizeHint().height(), 680)
+
+    def test_home_settings_controls_keep_readable_geometry_at_compact_and_wide_sizes(self) -> None:
+        window = self._make_window()
+        self.assertTrue(window.select_section("主标签页设置"))
+        home_scroll = window.findChild(QScrollArea, "HomeSettingsPageScroll")
+        bookmarks = window.findChild(HomeBookmarksEditor, "HomeBookmarksEditor")
+        city = window.findChild(QLineEdit, "HomeSettingsWeatherCityInput")
+        self.assertIsNotNone(home_scroll)
+        self.assertIsNotNone(bookmarks)
+        self.assertIsNotNone(city)
+
+        window.resize(820, 600)
+        window.show()
+        type(self).app.processEvents()
+
+        window.findChild(QPushButton, "HomeSettingsSection-schedule").click()
+        type(self).app.processEvents()
+        self.assertGreaterEqual(
+            window._home_schedule_editor.height(),
+            window._home_schedule_editor.minimumSizeHint().height(),
+        )
+        window.findChild(QPushButton, "HomeSettingsSection-content").click()
+        type(self).app.processEvents()
+
+        self.assertGreaterEqual(bookmarks.height(), bookmarks.minimumSizeHint().height())
+        self.assertGreaterEqual(city.height(), city.minimumSizeHint().height())
+        self.assertGreater(home_scroll.verticalScrollBar().maximum(), 0)
+
+        window.resize(1920, 1080)
+        type(self).app.processEvents()
+
+        window.findChild(QPushButton, "HomeSettingsSection-schedule").click()
+        type(self).app.processEvents()
+        self.assertLessEqual(window._home_settings_page.width(), 1080)
+        self.assertGreaterEqual(
+            window._home_schedule_editor.height(),
+            window._home_schedule_editor.minimumSizeHint().height(),
+        )
         self.assertFalse(window.select_section("不存在的设置页"))
         self.assertEqual(window.current_section_name(), "主标签页设置")
+
+    def test_save_action_bar_stays_visible_outside_scrolling_page(self) -> None:
+        window = self._make_window()
+        self.assertTrue(window.select_section("主标签页设置"))
+        window.resize(720, 480)
+        window.show()
+        type(self).app.processEvents()
+
+        action_bar = window.findChild(QFrame, "SettingsActionBar")
+        save_button = window.findChild(QPushButton, "SettingsSaveButton")
+        home_scroll = window.findChild(QScrollArea, "HomeSettingsPageScroll")
+
+        self.assertIsNotNone(action_bar)
+        self.assertIsNotNone(save_button)
+        self.assertIsNotNone(home_scroll)
+        self.assertTrue(action_bar.isVisible())
+        self.assertTrue(save_button.isVisible())
+        self.assertFalse(home_scroll.isAncestorOf(save_button))
+        self.assertGreaterEqual(action_bar.height(), 48)
+
+    def test_wide_settings_window_constrains_the_page_content(self) -> None:
+        window = self._make_window()
+        window.resize(1920, 1080)
+        window.show()
+        type(self).app.processEvents()
+
+        content = window.findChild(QWidget, "SettingsContentHost")
+        pages = window.findChild(QStackedWidget, "SettingsPages")
+
+        self.assertIsNotNone(content)
+        self.assertIsNotNone(pages)
+        self.assertLessEqual(pages.width(), 1080)
+        self.assertGreaterEqual(pages.width(), 1000)
+        self.assertGreater(content.width(), pages.width())
+
+    def test_settings_navigation_never_needs_horizontal_scrolling(self) -> None:
+        window = self._make_window()
+        window.show()
+        type(self).app.processEvents()
+
+        self.assertFalse(window._section_list.horizontalScrollBar().isVisible())
+        self.assertEqual(window._section_list.horizontalScrollBar().maximum(), 0)
+
+    def test_every_settings_page_scrolls_vertically_at_minimum_window_size(self) -> None:
+        window = self._make_window()
+        window.resize(720, 480)
+        window.show()
+        type(self).app.processEvents()
+
+        for row, name in enumerate(window.visible_section_names()):
+            with self.subTest(section=name):
+                window._section_list.setCurrentRow(row)
+                type(self).app.processEvents()
+                page = window._pages.currentWidget()
+                self.assertIsInstance(page, QScrollArea)
+                self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+
+    def test_editing_a_field_marks_settings_dirty_until_apply(self) -> None:
+        window = self._make_window()
+        window.show()
+        type(self).app.processEvents()
+
+        status = window.findChild(QLabel, "SettingsStatusLabel")
+        apply_button = window.findChild(QPushButton, "SettingsSaveButton")
+        discard_button = window.findChild(QPushButton, "SettingsDiscardButton")
+        original = window._desktop_path_edit.text()
+        window._desktop_path_edit.setText(original + "-changed")
+        type(self).app.processEvents()
+
+        self.assertTrue(window.has_pending_changes())
+        self.assertEqual(status.text(), "有未应用的更改")
+        self.assertTrue(apply_button.isEnabled())
+        self.assertTrue(discard_button.isEnabled())
 
     def test_settings_window_uses_translucent_console_shell(self) -> None:
         window = self._make_window()
@@ -132,7 +321,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(window.windowOpacity(), 1.0)
         self.assertIn("rgba", window.styleSheet())
         self.assertIn("background: rgba(9, 11, 15, 214)", window.styleSheet())
-        self.assertIn("background: rgba(28, 31, 37, 236)", window.styleSheet())
+        self.assertIn("background: rgba(30, 33, 40, 226)", window.styleSheet())
         self.assertIn("QGroupBox", window.styleSheet())
         self.assertIn("selection-color: #F8FAFC", window.styleSheet())
         self.assertIn("QListWidget::item:selected", window.styleSheet())
@@ -152,6 +341,41 @@ class SettingsWindowTests(unittest.TestCase):
 
         self.assertFalse(window.isVisible())
         self.assertFalse(QApplication.quitOnLastWindowClosed())
+
+    def test_dirty_close_can_cancel_or_discard_without_saving(self) -> None:
+        decisions = iter(("cancel", "discard"))
+        config = build_default_configuration(r"D:\Preview\Desktop")
+        original_path = config.desktop.path
+        window = SettingsWindow(
+            config,
+            close_decision_provider=lambda: next(decisions),
+        )
+        window.show()
+        window._desktop_path_edit.setText(r"D:\Preview\Changed")
+        type(self).app.processEvents()
+
+        window.close()
+        type(self).app.processEvents()
+        self.assertTrue(window.isVisible())
+        self.assertTrue(window.has_pending_changes())
+
+        window.close()
+        type(self).app.processEvents()
+        self.assertFalse(window.isVisible())
+        self.assertFalse(window.has_pending_changes())
+        self.assertEqual(config.desktop.path, original_path)
+
+    def test_bookmark_draft_is_not_a_pending_change_until_committed(self) -> None:
+        window = self._make_window()
+        editor = window._home_bookmarks_editor
+
+        editor.name_edit.setText("Example")
+        editor.url_edit.setText("https://example.com")
+        type(self).app.processEvents()
+
+        self.assertFalse(window.has_pending_changes())
+        editor.add_button.click()
+        self.assertTrue(window.has_pending_changes())
 
     def test_recovery_history_and_widget_actions_are_exposed_as_signals(self) -> None:
         window = self._make_window()
@@ -394,7 +618,7 @@ class SettingsWindowTests(unittest.TestCase):
 
         self.assertIsNone(getattr(window, "_rules_table", None))
         self.assertIn("分类规则", window.visible_section_names())
-        self.assertIn("按文件类型显示到哪个标签", window._rules_page_text())
+        self.assertIn("定义文件类型与目标标签", window._rules_page_text())
         self.assertIn("整理到", window._rules_page_text())
         self.assertIn("规则类型", window._rules_page_text())
         self.assertIn("当前预设", window._rules_page_text())
@@ -539,7 +763,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertTrue(any(tab.id == created_tab.id for tab in config.panel_tabs))
         self.assertNotIn(created_tab.id, combo_values)
 
-    def test_appearance_changes_emit_live_preview_and_debounced_save(self) -> None:
+    def test_appearance_changes_preview_live_but_wait_for_apply_to_persist(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
         window = SettingsWindow(config)
         live_spy = QSignalSpy(window.appearance_live_changed)
@@ -553,8 +777,8 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(live_spy.at(live_spy.count() - 1)[0], config.panel_groups[0].id)
         self.assertEqual(live_spy.at(live_spy.count() - 1)[1], "#4B5563")
         self.assertAlmostEqual(float(live_spy.at(live_spy.count() - 1)[2]), 0.70)
-        self.assertGreaterEqual(save_spy.count(), 1)
-        self.assertEqual(save_spy.at(save_spy.count() - 1)[0], config.panel_groups[0].id)
+        self.assertEqual(save_spy.count(), 0)
+        self.assertTrue(window.has_pending_changes())
 
     def test_diagnostics_page_exposes_status_logs_and_recovery_actions(self) -> None:
         window = self._make_window()
@@ -617,9 +841,8 @@ class SettingsWindowTests(unittest.TestCase):
         )
 
         window.set_history_snapshots([snapshot])
-        self.assertGreaterEqual(window._history_card_preview_size.width(), 420)
-        self.assertGreaterEqual(window._history_card_preview_size.height(), 240)
-        self.assertIn(window._history_grid_columns, (1, 2))
+        self.assertLessEqual(window._history_card_preview_size.width(), 180)
+        self.assertLessEqual(window._history_card_preview_size.height(), 100)
         self.assertEqual(len(window._history_cards), 1)
         self.assertIn("文件夹", window._history_cards[0].preview_tab_names)
         self.assertIn("文档", window._history_cards[0].preview_tab_names)
@@ -631,7 +854,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(restore_spy.count(), 1)
         self.assertEqual(restore_spy.at(0)[0], "layout-1")
 
-    def test_history_grid_uses_one_to_three_responsive_columns(self) -> None:
+    def test_history_page_uses_list_and_responsive_detail_pane(self) -> None:
         window = self._make_window()
         snapshots = [
             SimpleNamespace(
@@ -649,17 +872,15 @@ class SettingsWindowTests(unittest.TestCase):
 
         window.resize(720, 600)
         window.set_history_snapshots(snapshots)
-        self.assertEqual(window._history_grid_columns, 1)
+        self.assertEqual(window.history_layout_direction(), "vertical")
 
         window.resize(1180, 600)
+        window.show()
+        type(self).app.processEvents()
         window.set_history_snapshots(snapshots)
-        self.assertEqual(window._history_grid_columns, 2)
+        self.assertEqual(window.history_layout_direction(), "horizontal")
 
-        window.resize(1680, 600)
-        window.set_history_snapshots(snapshots)
-        self.assertEqual(window._history_grid_columns, 3)
-
-    def test_history_grid_reflows_when_window_width_changes(self) -> None:
+    def test_history_detail_reflows_when_window_width_changes(self) -> None:
         window = self._make_window()
         snapshots = [
             SimpleNamespace(
@@ -678,12 +899,12 @@ class SettingsWindowTests(unittest.TestCase):
         window.show()
         type(self).app.processEvents()
         window.set_history_snapshots(snapshots)
-        self.assertEqual(window._history_grid_columns, 1)
+        self.assertEqual(window.history_layout_direction(), "vertical")
 
         window.resize(1180, 600)
         type(self).app.processEvents()
 
-        self.assertEqual(window._history_grid_columns, 2)
+        self.assertEqual(window.history_layout_direction(), "horizontal")
 
     def test_widget_page_shows_preview_card_for_clock_panel(self) -> None:
         window = self._make_window()
@@ -692,7 +913,7 @@ class SettingsWindowTests(unittest.TestCase):
         text = window.all_text()
 
         self.assertIn("时间面板", text)
-        self.assertIn("最近使用", text)
+        self.assertIn("常用程序", text)
         self.assertIn("网络收藏", text)
         self.assertIn("天气", text)
         self.assertNotIn("时间面板预览", text)
@@ -701,8 +922,11 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertIn(clock_definition.preview_foreground, window._clock_widget_preview.styleSheet())
         self.assertEqual(window._add_clock_panel_button.text(), "+")
         self.assertNotIn("添加到当前面板组", text)
-        self.assertEqual(window._clock_widget_card.width(), 320)
-        self.assertEqual(window._clock_widget_card.height(), 190)
+        self.assertGreaterEqual(window._clock_widget_card.width(), 280)
+        self.assertLessEqual(window._clock_widget_card.width(), 360)
+        self.assertEqual(window._clock_widget_card.height(), 172)
+        self.assertEqual(window._clock_widget_card.objectName(), "WidgetDefinitionCard")
+        self.assertIn("rgba(255, 255, 255, 30)", window._clock_widget_card.styleSheet())
 
     def test_home_settings_page_writes_home_widget_settings(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
@@ -714,8 +938,8 @@ class SettingsWindowTests(unittest.TestCase):
         weather_toggle = window.findChild(QCheckBox, "HomeSettingsModuleToggle-weather")
         weather_width = window.findChild(QSpinBox, "HomeSettingsModuleWidth-weather")
         weather_height = window.findChild(QSpinBox, "HomeSettingsModuleHeight-weather")
-        reminders = window.findChild(QPlainTextEdit, "HomeSettingsRemindersEdit")
-        bookmarks = window.findChild(QPlainTextEdit, "HomeSettingsBookmarksEdit")
+        reminders = window.findChild(HomeScheduleEditor, "HomeScheduleEditor")
+        bookmarks = window.findChild(HomeBookmarksEditor, "HomeBookmarksEditor")
         city = window.findChild(QLineEdit, "HomeSettingsWeatherCityInput")
         summary = window.findChild(QLineEdit, "HomeSettingsWeatherSummaryInput")
         self.assertIsNotNone(weather_toggle)
@@ -731,28 +955,151 @@ class SettingsWindowTests(unittest.TestCase):
         weather_toggle.setChecked(False)
         weather_width.setValue(3)
         weather_height.setValue(2)
-        reminders.setPlainText("09:00 Standup")
-        bookmarks.setPlainText("Docs | https://docs.test")
+        schedule_row = reminders.add_entry(kind="event")
+        self.assertIsNotNone(schedule_row)
+        schedule_row.title_edit.setText("Standup")
+        bookmarks.name_edit.setText("Docs")
+        bookmarks.url_edit.setText("https://docs.test")
+        bookmarks.add_button.click()
         city.setText("London")
-        summary.setText("Cloudy")
+        window.set_home_weather_location_results(
+            "London",
+            [
+                WeatherLocation(
+                    name="London",
+                    country="United Kingdom",
+                    admin1="England",
+                    latitude=51.5,
+                    longitude=-0.12,
+                    provider="open-meteo",
+                )
+            ],
+        )
+        location_combo = window.findChild(
+            QComboBox,
+            "HomeSettingsWeatherLocationCombo",
+        )
+        self.assertIsNotNone(location_combo)
+        location_combo.setCurrentIndex(1)
         window._save()
 
         settings = home_tab.widget_settings
         self.assertNotIn("weather", settings["modules"])
         self.assertEqual(settings["module_layout"]["weather"]["w"], 3)
         self.assertEqual(settings["module_layout"]["weather"]["h"], 2)
-        self.assertEqual(
-            settings["module_settings"]["schedule"]["reminders"][0]["text"],
-            "09:00 Standup",
-        )
+        saved_schedule = settings["module_settings"]["schedule"]["reminders"][0]
+        self.assertEqual(saved_schedule["kind"], "event")
+        self.assertEqual(saved_schedule["title"], "Standup")
+        self.assertEqual(saved_schedule["start_time"], "09:00")
+        self.assertEqual(saved_schedule["end_time"], "10:00")
+        self.assertTrue(saved_schedule["id"])
         self.assertEqual(
             settings["module_settings"]["bookmarks"]["bookmarks"],
             [{"title": "Docs", "url": "https://docs.test"}],
         )
         self.assertEqual(
             settings["module_settings"]["weather"]["weather"],
-            {"city": "London", "summary": "Cloudy"},
+            {
+                "city": "London",
+                "country": "United Kingdom",
+                "admin1": "England",
+                "latitude": 51.5,
+                "longitude": -0.12,
+                "location_provider": "open-meteo",
+            },
         )
+
+    def test_home_weather_search_requires_explicit_candidate_selection(self) -> None:
+        config = build_default_configuration(r"D:\Preview\Desktop")
+        home_tab = WorkspaceModel(config).ensure_home_tab()
+        window = SettingsWindow(config)
+        search_spy = QSignalSpy(window.home_weather_search_requested)
+        validation_spy = QSignalSpy(window.validation_failed)
+
+        city = window.findChild(QLineEdit, "HomeSettingsWeatherCityInput")
+        search_button = window.findChild(
+            QPushButton,
+            "HomeSettingsWeatherSearchButton",
+        )
+        combo = window.findChild(QComboBox, "HomeSettingsWeatherLocationCombo")
+        self.assertIsNotNone(city)
+        self.assertIsNotNone(search_button)
+        self.assertIsNotNone(combo)
+
+        city.setText("\u4f26\u6566")
+        search_button.click()
+        self.assertEqual(search_spy.count(), 1)
+        self.assertEqual(search_spy.at(0)[0], "\u4f26\u6566")
+
+        window.set_home_weather_location_results(
+            "\u4f26\u6566",
+            [
+                WeatherLocation(
+                    name="\u4f26\u6566",
+                    country="\u82f1\u56fd",
+                    admin1="\u82f1\u683c\u5170",
+                    latitude=51.5074,
+                    longitude=-0.1278,
+                    provider="nominatim",
+                ),
+                WeatherLocation(
+                    name="London",
+                    country="Canada",
+                    admin1="Ontario",
+                    latitude=42.98,
+                    longitude=-81.25,
+                    provider="open-meteo",
+                ),
+            ],
+        )
+
+        self.assertEqual(combo.count(), 3)
+        self.assertEqual(combo.currentIndex(), 0)
+        self.assertIn("\u82f1\u683c\u5170", combo.itemText(1))
+        window._save()
+        self.assertEqual(validation_spy.count(), 1)
+        self.assertFalse(home_tab.widget_settings.get("weather"))
+
+        combo.setCurrentIndex(1)
+        window._save()
+        weather = home_tab.widget_settings["module_settings"]["weather"]["weather"]
+        self.assertEqual(weather["city"], "\u4f26\u6566")
+        self.assertEqual(weather["country"], "\u82f1\u56fd")
+        self.assertEqual(weather["latitude"], 51.5074)
+        self.assertNotIn("summary", weather)
+
+    def test_home_weather_search_failure_preserves_saved_location(self) -> None:
+        config = build_default_configuration(r"D:\Preview\Desktop")
+        home_tab = WorkspaceModel(config).ensure_home_tab()
+        existing = {
+            "city": "Bristol",
+            "country": "United Kingdom",
+            "admin1": "England",
+            "latitude": 51.45,
+            "longitude": -2.59,
+            "location_provider": "open-meteo",
+            "summary": "Cloudy",
+            "provider": "open-meteo",
+        }
+        home_tab.widget_settings["weather"] = dict(existing)
+        home_tab.widget_settings["module_settings"] = {
+            "weather": {"weather": dict(existing)}
+        }
+        window = SettingsWindow(config)
+
+        window.set_home_weather_location_results(
+            "Bristol",
+            [],
+            error="\u57ce\u5e02\u641c\u7d22\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5",
+        )
+        window._save()
+
+        self.assertEqual(
+            home_tab.widget_settings["module_settings"]["weather"]["weather"],
+            existing,
+        )
+        text = window.all_text()
+        self.assertIn("OpenStreetMap", text)
 
     def test_home_settings_page_preserves_default_home_module_sizes(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
@@ -772,19 +1119,20 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertIsNotNone(schedule_width)
         self.assertIsNotNone(schedule_height)
 
-        self.assertEqual((recent_width.value(), recent_height.value()), (4, 1))
-        self.assertEqual((calendar_width.value(), calendar_height.value()), (3, 2))
-        self.assertEqual((schedule_width.value(), schedule_height.value()), (2, 1))
+        self.assertEqual((recent_width.value(), recent_height.value()), (4, 2))
+        self.assertEqual((calendar_width.value(), calendar_height.value()), (4, 2))
+        self.assertEqual((schedule_width.value(), schedule_height.value()), (8, 2))
 
         window._save()
 
         settings = home_tab.widget_settings
         self.assertEqual(settings["module_layout"]["recent"]["w"], 4)
-        self.assertEqual(settings["module_layout"]["recent"]["h"], 1)
-        self.assertEqual(settings["module_layout"]["calendar"]["w"], 3)
+        self.assertEqual(settings["module_layout"]["recent"]["h"], 2)
+        self.assertEqual(settings["layout_preset_version"], 3)
+        self.assertEqual(settings["module_layout"]["calendar"]["w"], 4)
         self.assertEqual(settings["module_layout"]["calendar"]["h"], 2)
-        self.assertEqual(settings["module_layout"]["schedule"]["w"], 2)
-        self.assertEqual(settings["module_layout"]["schedule"]["h"], 1)
+        self.assertEqual(settings["module_layout"]["schedule"]["w"], 8)
+        self.assertEqual(settings["module_layout"]["schedule"]["h"], 2)
 
     def test_home_settings_reset_layout_clears_saved_module_positions(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
@@ -808,8 +1156,9 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertNotIn("module_positions", settings)
         self.assertNotIn("module_spans", settings)
         self.assertEqual(settings["module_layout"]["recent"]["w"], 4)
-        self.assertEqual(settings["module_layout"]["recent"]["h"], 1)
-        self.assertEqual(settings["module_layout"]["calendar"]["w"], 3)
+        self.assertEqual(settings["module_layout"]["recent"]["h"], 2)
+        self.assertEqual(settings["layout_preset_version"], 3)
+        self.assertEqual(settings["module_layout"]["calendar"]["w"], 4)
         self.assertEqual(settings["module_layout"]["calendar"]["h"], 2)
 
     def test_widget_page_exposes_home_module_panels(self) -> None:
@@ -847,7 +1196,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(changed_spy.count(), 1)
         self.assertGreater(
             window._reset_delete_confirmations_button.geometry().x(),
-            window.width() // 2,
+            window._other_restore_desktop_button.geometry().x(),
         )
 
     def test_unsupported_features_are_not_exposed_in_ui_text(self) -> None:
@@ -877,6 +1226,17 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(saved_spy.count(), 1)
         self.assertFalse(config.desktop.takeover_enabled)
         self.assertFalse(window._takeover_checkbox.isChecked())
+
+    def test_takeover_change_is_staged_until_apply(self) -> None:
+        config = build_default_configuration(r"D:\Preview\Desktop")
+        window = SettingsWindow(config, takeover_confirmation=lambda: True)
+        live_spy = QSignalSpy(window.takeover_live_changed)
+
+        window._takeover_checkbox.setChecked(True)
+
+        self.assertFalse(config.desktop.takeover_enabled)
+        self.assertEqual(live_spy.count(), 0)
+        self.assertTrue(window.has_pending_changes())
 
     def test_confirmed_desktop_takeover_enable_is_saved(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
@@ -938,7 +1298,7 @@ class SettingsWindowTests(unittest.TestCase):
             self.assertTrue(str(validation_spy.at(0)[0]).strip())
             self.assertEqual(config.to_dict(), original_payload)
 
-    def test_successful_save_hides_settings_window(self) -> None:
+    def test_successful_apply_keeps_settings_window_open(self) -> None:
         window = self._make_window()
         window.show()
         type(self).app.processEvents()
@@ -949,12 +1309,14 @@ class SettingsWindowTests(unittest.TestCase):
         type(self).app.processEvents()
 
         self.assertEqual(saved_spy.count(), 1)
-        self.assertFalse(
-            window.isVisible(),
-            "settings should hide after a successful save",
+        self.assertTrue(window.isVisible(), "apply should keep settings open")
+        self.assertFalse(window.has_pending_changes())
+        self.assertEqual(
+            window.findChild(QLabel, "SettingsStatusLabel").text(),
+            "已应用",
         )
 
-    def test_save_repairs_default_rule_targets_and_hides_window(self) -> None:
+    def test_apply_repairs_default_rule_targets_and_keeps_window_open(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
         for rule in config.rules:
             rule.enabled = True
@@ -981,7 +1343,7 @@ class SettingsWindowTests(unittest.TestCase):
 
         self.assertEqual(validation_spy.count(), 0)
         self.assertEqual(saved_spy.count(), 1)
-        self.assertFalse(window.isVisible())
+        self.assertTrue(window.isVisible())
         rules_by_id = {rule.id: rule for rule in config.rules}
         self.assertEqual(rules_by_id["rule-folders"].target_tab_id, "tab-folders")
         self.assertEqual(rules_by_id["rule-documents"].target_tab_id, "tab-documents")

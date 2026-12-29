@@ -83,6 +83,28 @@ class ItemVisualProviderTests(unittest.TestCase):
         self.assertEqual(provider.calls, ["shortcut", "shell"])
         log_exception.assert_called_once()
 
+    def test_windows_executable_uses_embedded_icon_without_shell_overlays(self) -> None:
+        class RecordingExecutableProvider(WindowsShellIconProvider):
+            def __init__(self) -> None:
+                super().__init__(platform_name="win32")
+                self.calls: list[str] = []
+
+            def _extract_icon(self, path: Path, index: int, size: int) -> QIcon | None:
+                self.calls.append("embedded")
+                return sample_icon()
+
+            def _shell_icon(self, path: Path, size: int) -> QIcon | None:
+                self.calls.append("shell")
+                return sample_icon()
+
+        provider = RecordingExecutableProvider()
+
+        icon = provider.icon_for(Path("Game.exe"))
+
+        self.assertIsNotNone(icon)
+        self.assertFalse(icon.isNull())
+        self.assertEqual(provider.calls, ["embedded"])
+
     def test_windows_shell_icon_unwraps_pywin32_result_tuple(self) -> None:
         class RecordingShellProvider(WindowsShellIconProvider):
             def __init__(self) -> None:

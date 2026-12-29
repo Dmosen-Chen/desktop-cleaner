@@ -6,8 +6,8 @@ import json
 from enum import Enum
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QCloseEvent, QIcon, QMouseEvent, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCloseEvent, QIcon, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -25,6 +25,7 @@ from desktop_tidy.domain.workspace import WorkspaceModel
 from desktop_tidy.services.screens import available_screen_geometries, screen_id_containing_point
 from desktop_tidy.services.window_styles import hide_window_from_taskbar
 from desktop_tidy.ui.item_grid import ITEM_MIME_TYPE, ItemGridWidget, _drag_dbg, paths_from_item_mime
+from desktop_tidy.services.lock_icons import lock_icon
 from desktop_tidy.ui.widget_plugins import BuiltinWidgetRegistry
 
 _CORNER_RADIUS = 12
@@ -38,72 +39,6 @@ _SNAP_MARGIN = 18
 _DEFAULT_DETACHED_RW = 0.28
 _DEFAULT_DETACHED_RH = 0.42
 _FALLBACK_SCREEN = QRect(0, 0, 1920, 1080)
-_TITLEBAR_LOCK_ICON_SIZE = 16
-_lock_icon_unlocked: QIcon | None = None
-_lock_icon_locked: QIcon | None = None
-
-
-def _paint_lock_titlebar_icon(*, locked: bool) -> QIcon:
-    size = _TITLEBAR_LOCK_ICON_SIZE
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    pen = QPen(QColor(255, 255, 255))
-    pen.setWidthF(1.5)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-
-    body_left = 4.5
-    body_right = 11.5
-    body_top = 8.5
-    body_bottom = 14.0
-    body_path = QPainterPath()
-    body_path.addRoundedRect(
-        QRectF(body_left, body_top, body_right - body_left, body_bottom - body_top),
-        1.4,
-        1.4,
-    )
-    painter.drawPath(body_path)
-
-    shackle_left = body_left + 1.0
-    shackle_right = body_right - 1.0
-    shackle_top = 3.0
-    shackle_rect = QRectF(
-        shackle_left - 0.5,
-        shackle_top,
-        shackle_right - shackle_left + 1.0,
-        body_top - shackle_top + 0.5,
-    )
-    shackle = QPainterPath()
-    shackle.moveTo(shackle_left, body_top)
-    if locked:
-        shackle.arcTo(shackle_rect, 180.0, -180.0)
-        shackle.lineTo(shackle_right, body_top)
-    else:
-        shackle.arcTo(shackle_rect, 180.0, -135.0)
-    painter.drawPath(shackle)
-    painter.end()
-    return QIcon(pixmap)
-
-
-def _unlocked_lock_icon() -> QIcon:
-    global _lock_icon_unlocked
-    if _lock_icon_unlocked is None:
-        _lock_icon_unlocked = _paint_lock_titlebar_icon(locked=False)
-    return _lock_icon_unlocked
-
-
-def _locked_lock_icon() -> QIcon:
-    global _lock_icon_locked
-    if _lock_icon_locked is None:
-        _lock_icon_locked = _paint_lock_titlebar_icon(locked=True)
-    return _lock_icon_locked
-
-
 class _TabDetachPreview(QWidget):
     """Lightweight non-interactive chip shown while a tab is dragged outside the panel."""
 
@@ -210,8 +145,6 @@ class PanelGroupWidget(QWidget):
     widget_item_open_requested = Signal(str)
     widget_url_open_requested = Signal(str)
     widget_weather_refresh_requested = Signal(str)
-    widget_recent_refresh_requested = Signal()
-    widget_recent_clear_requested = Signal()
 
     def __init__(
         self,
@@ -334,6 +267,15 @@ class PanelGroupWidget(QWidget):
         self._layout.setContentsMargins(16, 14, 16, 16)
         self._layout.setSpacing(10)
         self._layout.addLayout(header_row)
+        self._organize_status = QLabel(self)
+        self._organize_status.setWordWrap(True)
+        self._organize_status.setObjectName("OrganizeResult")
+        self._organize_status.setStyleSheet("color: white; background: rgba(34, 32, 40, 235); padding: 5px 10px; border-radius: 5px;")
+        self._organize_status.hide()
+        self._organize_status_timer = QTimer(self)
+        self._organize_status_timer.setSingleShot(True)
+        self._organize_status_timer.timeout.connect(self._organize_status.hide)
+        self._layout.addWidget(self._organize_status)
         self._layout.addWidget(self._content_host, stretch=1)
 
         self.add_button.clicked.connect(self._on_add_clicked)
@@ -466,30 +408,6 @@ class PanelGroupWidget(QWidget):
                     )
                 except TypeError:
                     pass
-            recent_refresh_requested = getattr(
-                self._widget_content,
-                "recent_refresh_requested",
-                None,
-            )
-            if recent_refresh_requested is not None:
-                try:
-                    recent_refresh_requested.connect(
-                        self.widget_recent_refresh_requested.emit
-                    )
-                except TypeError:
-                    pass
-            recent_clear_requested = getattr(
-                self._widget_content,
-                "recent_clear_requested",
-                None,
-            )
-            if recent_clear_requested is not None:
-                try:
-                    recent_clear_requested.connect(
-                        self.widget_recent_clear_requested.emit
-                    )
-                except TypeError:
-                    pass
             home_settings_requested = getattr(
                 self._widget_content,
                 "home_settings_requested",
@@ -498,9 +416,9 @@ class PanelGroupWidget(QWidget):
             if home_settings_requested is not None:
                 try:
                     home_settings_requested.connect(
-                        lambda _section="": self.settings_section_requested.emit(
+                        lambda section="": self.settings_section_requested.emit(
                             self._group.id,
-                            "主标签页设置",
+                            section or "主标签页设置",
                         )
                     )
                 except TypeError:
@@ -520,10 +438,40 @@ class PanelGroupWidget(QWidget):
         if self._widget_content is not None:
             self._widget_content.show()
 
+    def update_active_widget_settings(self, settings: dict[str, object]) -> bool:
+        """Update runtime widget data without destroying the active widget."""
+        tab = self._tabs_by_id.get(self._group.active_tab_id)
+        if (
+            tab is None
+            or tab.content_kind != "widget"
+            or self._widget_content is None
+        ):
+            return False
+        update_runtime_settings = getattr(
+            self._widget_content,
+            "update_runtime_settings",
+            None,
+        )
+        if not callable(update_runtime_settings):
+            return False
+        update_runtime_settings(dict(settings))
+        self._widget_content_settings_fingerprint = json.dumps(
+            settings,
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+        return True
+
     def _forward_widget_settings_changed(self, settings: object) -> None:
         tab_id = self._group.active_tab_id
         if tab_id:
             self.widget_settings_changed.emit(tab_id, settings)
+
+    def show_organize_result(self, message: str) -> None:
+        self._organize_status.setText(message)
+        self._organize_status.show()
+        self._organize_status_timer.start(4500)
 
     def detach_preview_visible(self) -> bool:
         return self._detach_preview.isVisible()
@@ -534,7 +482,8 @@ class PanelGroupWidget(QWidget):
     def set_snap_rects(self, rects: list[QRect]) -> None:
         self._snap_rects = [QRect(rect) for rect in rects]
 
-    def set_screen_geometries(self, geometries: dict[str, QRect]) -> None:
+    def set_screen_geometries(self, geometries: dict[str, QRect]) -> bool:
+        previous_screen_id = self._group.screen_id
         self._screen_geometries = {
             screen_id: QRect(geometry)
             for screen_id, geometry in geometries.items()
@@ -542,6 +491,13 @@ class PanelGroupWidget(QWidget):
         }
         if not self._screen_geometries:
             self._screen_geometries = available_screen_geometries()
+        if self._group.screen_id not in self._screen_geometries:
+            self._group.screen_id = screen_id_containing_point(
+                self.frameGeometry().center(),
+                self._screen_geometries,
+                fallback="primary",
+            )
+        return self._group.screen_id != previous_screen_id
 
     def activate_tab(self, tab_id: str, *, notify: bool = True) -> None:
         if tab_id not in self._group.tab_ids:
@@ -657,12 +613,12 @@ class PanelGroupWidget(QWidget):
             self.collapse_button.setAccessibleName("收起面板")
 
         if self._locked:
-            self.lock_button.setIcon(_locked_lock_icon())
+            self.lock_button.setIcon(lock_icon(locked=True))
             self.lock_button.setText("")
             self.lock_button.setToolTip("解锁面板位置")
             self.lock_button.setAccessibleName("解锁面板位置")
         else:
-            self.lock_button.setIcon(_unlocked_lock_icon())
+            self.lock_button.setIcon(lock_icon(locked=False))
             self.lock_button.setText("")
             self.lock_button.setToolTip("锁定面板位置")
             self.lock_button.setAccessibleName("锁定面板位置")
@@ -947,7 +903,7 @@ class PanelGroupWidget(QWidget):
             frame.moveTop(screen.top())
         return frame
 
-    def _apply_geometry_from_model(self) -> None:
+    def _frame_from_model(self) -> QRect:
         screen = self._screen_geometry(self._group.screen_id)
         geometry = self._group.geometry
         width = max(_MIN_PANEL_WIDTH, int(screen.width() * geometry.rw))
@@ -959,15 +915,22 @@ class PanelGroupWidget(QWidget):
         y = screen.y() + int(screen.height() * geometry.ry)
         frame = QRect(x, y, width, height)
         frame = self._clamp_frame_bottom_to_screen(frame, screen)
-        self.setGeometry(frame)
+        return frame
 
-    def _frame_height_matches_expanded_rh(self, frame_height: int) -> bool:
-        screen_id = self._group.screen_id or "primary"
-        screen = self._screen_geometry(screen_id)
-        if screen.height() <= 0:
-            return True
-        expected = int(screen.height() * self._expanded_rh)
-        return abs(frame_height - expected) <= 8
+    def _apply_geometry_from_model(self) -> None:
+        self.setGeometry(self._frame_from_model())
+
+    def restore_geometry_from_model_if_drifted(self) -> bool:
+        if self._header_drag_active or self._resize_active:
+            return False
+        expected = self._frame_from_model()
+        if self.frameGeometry() == expected:
+            return False
+        self.setGeometry(expected)
+        return True
+
+    def layout_gesture_active(self) -> bool:
+        return self._header_drag_active or self._resize_active
 
     def _persist_geometry_from_widget(self, *, update_rh: bool = False) -> None:
         frame = self.frameGeometry()
@@ -1676,7 +1639,6 @@ class PanelGroupWidget(QWidget):
     def showEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         super().showEvent(event)
         self._apply_taskbar_visibility_policy()
-        self._persist_geometry_from_widget(update_rh=False)
 
     def _apply_taskbar_visibility_policy(self) -> None:
         hide_window_from_taskbar(int(self.winId()))
@@ -1705,14 +1667,6 @@ class PanelGroupWidget(QWidget):
         super().resizeEvent(event)
         if self._editing_tab_id and self.inline_title_editor.isVisible():
             self._position_inline_title_editor(self._editing_tab_id)
-        if not self._resize_active and not self._header_drag_active:
-            if not self._collapsed:
-                self._expanded_content_height = self.height()
-            sync_rh = (
-                not self._collapsed
-                and not self._frame_height_matches_expanded_rh(self.height())
-            )
-            self._persist_geometry_from_widget(update_rh=sync_rh)
 
     def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         painter = QPainter(self)

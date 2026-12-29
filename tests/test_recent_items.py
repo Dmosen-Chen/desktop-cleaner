@@ -67,7 +67,7 @@ class RecentItemsStoreTests(unittest.TestCase):
                 [RecentItemRecord("ok.txt", str((Path(tmp) / "ok.txt").resolve()), "file", "now")],
             )
 
-    def test_dashboard_snapshot_uses_only_windows_recent_items(self) -> None:
+    def test_dashboard_snapshot_merges_sources_and_deduplicates_paths(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             recent_dir = root / "WindowsRecent"
@@ -79,25 +79,102 @@ class RecentItemsStoreTests(unittest.TestCase):
             shortcut = recent_dir / "shared.docx.lnk"
             shortcut.write_text("lnk", encoding="utf-8")
 
+            recent_path = root / "recent-items.json"
+            recent_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "name": app_record.name,
+                            "path": str(app_record),
+                            "kind": "file",
+                            "opened_at": "1970-01-01T00:33:20+00:00",
+                        },
+                        {
+                            "name": shared_target.name,
+                            "path": str(shared_target),
+                            "kind": "file",
+                            "opened_at": "1970-01-01T00:08:20+00:00",
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
             store = RecentItemsStore(
-                root / "recent-items.json",
+                recent_path,
                 windows_recent_dir=recent_dir,
                 shortcut_resolver=lambda path: shared_target if path == shortcut else None,
             )
-            store.record(app_record)
-            store.record(shared_target)
+            os.utime(shortcut, (1000, 1000))
 
             self.assertEqual(
                 store.dashboard_snapshot(limit=5),
                 [
                     {
+                        "name": "app-record.pdf",
+                        "path": str(app_record.resolve()),
+                        "kind": "file",
+                        "source": "app",
+                    },
+                    {
                         "name": "shared.docx",
                         "path": str(shared_target.resolve()),
                         "kind": "file",
                         "source": "windows",
+                    },
+                ],
+            )
+
+    def test_dashboard_snapshot_uses_app_history_when_windows_recent_is_empty(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recent_dir = root / "WindowsRecent"
+            recent_dir.mkdir()
+            target = root / "notes.txt"
+            target.write_text("notes", encoding="utf-8")
+            store = RecentItemsStore(
+                root / "recent-items.json",
+                windows_recent_dir=recent_dir,
+            )
+            store.record(target)
+
+            self.assertEqual(
+                store.dashboard_snapshot(limit=5),
+                [
+                    {
+                        "name": "notes.txt",
+                        "path": str(target.resolve()),
+                        "kind": "file",
+                        "source": "app",
                     }
                 ],
             )
+
+    def test_dashboard_snapshot_skips_missing_targets_without_changing_snapshot(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = root / "deleted.txt"
+            store = RecentItemsStore(root / "recent-items.json")
+            store.record(missing)
+
+            self.assertEqual(store.dashboard_snapshot(limit=5), [])
+            self.assertEqual(store.snapshot(limit=5)[0]["kind"], "missing")
+
+    def test_dashboard_snapshot_logs_counts_without_paths(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "private-notes.txt"
+            target.write_text("notes", encoding="utf-8")
+            store = RecentItemsStore(root / "recent-items.json")
+            store.record(target)
+
+            with self.assertLogs("desktop_cleaner", level="INFO") as captured:
+                store.dashboard_snapshot(limit=5)
+
+            output = "\n".join(captured.output)
+            self.assertIn("app=1", output)
+            self.assertIn("final=1", output)
+            self.assertNotIn(str(target), output)
+            self.assertNotIn(target.name, output)
 
     def test_clear_removes_local_records_without_hiding_windows_recent_items(self) -> None:
         with TemporaryDirectory() as tmp:

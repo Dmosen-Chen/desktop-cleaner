@@ -16,6 +16,7 @@ class FakeKey:
 
 class FakeWinreg:
     HKEY_CURRENT_USER = object()
+    KEY_QUERY_VALUE = 0x0001
     KEY_SET_VALUE = 0x0002
     REG_SZ = 1
 
@@ -31,6 +32,12 @@ class FakeWinreg:
     def SetValueEx(self, _key, name: str, _reserved: int, kind: int, value: str) -> None:
         self.values[name] = value
         self.value_kind = kind
+
+    def QueryValueEx(self, _key, name: str) -> tuple[str, int]:
+        try:
+            return self.values[name], self.value_kind
+        except KeyError as exc:
+            raise FileNotFoundError(name) from exc
 
     def DeleteValue(self, _key, name: str) -> None:
         self.deleted.append(name)
@@ -63,6 +70,25 @@ class StartupServiceTests(unittest.TestCase):
         self.assertIn(".exe", result.message)
         self.assertEqual(registry.values, {})
         self.assertEqual(registry.opened, [])
+
+    def test_enable_fails_when_registry_does_not_retain_the_value(self) -> None:
+        class DroppedWriteWinreg(FakeWinreg):
+            def SetValueEx(
+                self,
+                _key,
+                _name: str,
+                _reserved: int,
+                _kind: int,
+                _value: str,
+            ) -> None:
+                return None
+
+        service = StartupService(platform_name="win32", registry=DroppedWriteWinreg())
+
+        result = service.set_enabled(True, Path(r"C:\DesktopCleaner.exe"))
+
+        self.assertFalse(result)
+        self.assertIn("verify", result.message.lower())
 
     def test_disable_removes_run_key_and_treats_missing_value_as_success(self) -> None:
         class MissingValueWinreg(FakeWinreg):

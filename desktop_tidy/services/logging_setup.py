@@ -44,6 +44,17 @@ def get_logger() -> logging.Logger:
     return logging.getLogger(LOGGER_NAME)
 
 
+def log_event(message: str, *args: object) -> None:
+    """Write a diagnostic event without retaining a Windows file handle."""
+
+    logger = get_logger()
+    logger.info(message, *args)
+    for handler in logger.handlers:
+        handler.flush()
+        if isinstance(handler, RotatingFileHandler):
+            handler.close()
+
+
 def log_exception(context: str, exc: BaseException) -> None:
     logger = get_logger()
     logger.error(context, exc_info=(type(exc), exc, exc.__traceback__))

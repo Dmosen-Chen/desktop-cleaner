@@ -37,15 +37,15 @@ from desktop_tidy.ui.item_grouping import DisplaySlot, GroupBlock, debug_drag
 
 _FOLDER_PREVIEW_STYLE = (
     "QWidget#folderPreview {"
-    "  background: rgba(255,255,255,0.12);"
-    "  border: 1px solid rgba(255,255,255,0.28);"
+    "  background: rgba(255,255,255,31);"
+    "  border: 1px solid rgba(255,255,255,71);"
     "  border-radius: 12px;"
     "}"
 )
 _FOLDER_PREVIEW_OPENING_STYLE = (
     "QWidget#folderPreview {"
-    "  background: rgba(255,255,255,0.22);"
-    "  border: 2px solid rgba(255,255,255,0.55);"
+    "  background: rgba(255,255,255,56);"
+    "  border: 2px solid rgba(255,255,255,140);"
     "  border-radius: 12px;"
     "}"
 )
@@ -235,8 +235,8 @@ class ItemGridWidget(QWidget):
         self._drop_ghost.setObjectName("dropGhost")
         self._drop_ghost.setStyleSheet(
             "QWidget#dropGhost {"
-            "  background: rgba(180, 180, 180, 0.22);"
-            "  border: 2px dashed rgba(255, 255, 255, 0.50);"
+            "  background: rgba(180, 180, 180, 56);"
+            "  border: 2px dashed rgba(255, 255, 255, 128);"
             "  border-radius: 10px;"
             "}"
         )
@@ -1330,23 +1330,23 @@ class ItemGridWidget(QWidget):
         )
         if group_id == self._folder_drop_target_id:
             cell.setStyleSheet(
-                "QWidget#folderCell { background: rgba(120, 200, 255, 0.28); "
-                "border: 2px solid rgba(120, 200, 255, 0.85); border-radius: 10px; }"
+                "QWidget#folderCell { background: rgba(120, 200, 255, 71); "
+                "border: 2px solid rgba(120, 200, 255, 217); border-radius: 10px; }"
             )
         elif group_id == self._open_group_id:
             cell.setStyleSheet(
-                "QWidget#folderCell { background: rgba(255,255,255,0.22); "
-                "border: 2px solid rgba(255,255,255,0.55); border-radius: 10px; }"
+                "QWidget#folderCell { background: rgba(255,255,255,56); "
+                "border: 2px solid rgba(255,255,255,140); border-radius: 10px; }"
             )
         elif group_id == self._folder_hover_id:
             cell.setStyleSheet(
-                "QWidget#folderCell { background: rgba(255,255,255,0.14); "
-                "border: 1px solid rgba(255,255,255,0.38); border-radius: 8px; }"
+                "QWidget#folderCell { background: rgba(255,255,255,36); "
+                "border: 1px solid rgba(255,255,255,97); border-radius: 8px; }"
             )
         elif selected:
             cell.setStyleSheet(
-                "QWidget#folderCell { background: rgba(255,255,255,0.18); "
-                "border: 1px solid rgba(255,255,255,0.42); border-radius: 8px; }"
+                "QWidget#folderCell { background: rgba(255,255,255,46); "
+                "border: 1px solid rgba(255,255,255,107); border-radius: 8px; }"
             )
         else:
             cell.setStyleSheet(
@@ -1360,8 +1360,8 @@ class ItemGridWidget(QWidget):
             return
         if selected:
             cell.setStyleSheet(
-                "QWidget#folderCell { background: rgba(255,255,255,0.18); "
-                "border: 1px solid rgba(255,255,255,0.42); border-radius: 8px; }"
+                "QWidget#folderCell { background: rgba(255,255,255,46); "
+                "border: 1px solid rgba(255,255,255,107); border-radius: 8px; }"
             )
         else:
             cell.setStyleSheet("QWidget#folderCell { background: transparent; border: none; }")
@@ -1389,8 +1389,8 @@ class ItemGridWidget(QWidget):
         editor.setStyleSheet(
             "QLineEdit#folderRenameEditor {"
             "  color: #ffffff;"
-            "  background: rgba(16, 16, 20, 0.88);"
-            "  border: 1px solid rgba(255,255,255,0.72);"
+            "  background: rgba(16, 16, 20, 224);"
+            "  border: 1px solid rgba(255,255,255,184);"
             "  border-radius: 4px;"
             "  padding: 2px 4px;"
             "}"
@@ -1587,8 +1587,8 @@ class ItemGridWidget(QWidget):
     def _apply_cell_selection_style(self, cell: QWidget, selected: bool) -> None:
         if selected:
             cell.setStyleSheet(
-                "QWidget#itemCell { background: rgba(255,255,255,0.18); "
-                "border: 1px solid rgba(255,255,255,0.42); border-radius: 6px; }"
+                "QWidget#itemCell { background: rgba(255,255,255,46); "
+                "border: 1px solid rgba(255,255,255,107); border-radius: 6px; }"
             )
         else:
             cell.setStyleSheet("QWidget#itemCell { background: transparent; border: none; }")

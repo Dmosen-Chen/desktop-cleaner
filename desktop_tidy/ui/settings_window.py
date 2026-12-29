@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QCloseEvent,
@@ -21,6 +20,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QBoxLayout,
     QColorDialog,
     QComboBox,
     QFileDialog,
@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QScrollArea,
+    QSizePolicy,
     QStyle,
     QVBoxLayout,
     QWidget,
@@ -58,6 +59,17 @@ from desktop_tidy.persistence.ui_preferences import DEFAULT_GROUP_ACCENT_COLOR, 
 from desktop_tidy.services.screens import ScreenInfo, available_screens
 from desktop_tidy.version import APP_VERSION
 from desktop_tidy.ui.app_icons import application_icon
+from desktop_tidy.ui.home_bookmarks_editor import HomeBookmarksEditor
+from desktop_tidy.ui.home_schedule_editor import HomeScheduleEditor
+from desktop_tidy.ui.settings_components import (
+    SETTINGS_COMPACT_BREAKPOINT,
+    SETTINGS_CONTENT_MAX_WIDTH,
+    SETTINGS_NAV_CATEGORY_ROLE,
+    SettingsActionBar,
+    SettingsNavigationDelegate,
+    SettingsPageHeader,
+)
+from desktop_tidy.ui.settings_history import HistoryDetailPane, HistoryListRow
 from desktop_tidy.ui.panel_preview import (
     PanelPreviewWidget,
     layout_preview_tab_names as shared_layout_preview_tab_names,
@@ -66,12 +78,13 @@ from desktop_tidy.ui.panel_preview import (
 from desktop_tidy.widgets.models import WidgetDefinition
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry
 from desktop_tidy.widgets.home_layout import (
+    HOME_LAYOUT_PRESET_VERSION,
     HomeLayoutSpec,
-    build_default_module_layout,
+    build_recommended_home_layout,
     normalize_home_module_layout,
 )
 
-_SECTIONS = ["面板", "分类规则"]
+_SECTIONS = ["面板", "主标签页设置", "功能面板", "分类规则"]
 _OPACITY_MIN = 0.10
 _OPACITY_MAX = 1.00
 _NEW_ITEM_PLACEMENT_CHOICES = [
@@ -128,10 +141,10 @@ _DEFAULT_RULE_ROLES = {
     "rule-apps": "apps",
     "rule-other": "other",
 }
-_SECTIONS = _SECTIONS + ["面板历史", "主标签页设置", "功能面板", "诊断与恢复", "其他"]
+_SECTIONS = _SECTIONS + ["面板历史", "诊断与恢复", "其他"]
 _PANEL_COUNT_ROLE = Qt.ItemDataRole.UserRole.value + 64
 _HOME_DEFAULT_MODULE_WIDTHS = {
-    "recent": 4,
+    "recent": 3,
     "calendar": 3,
     "schedule": 2,
     "bookmarks": 2,
@@ -141,24 +154,22 @@ _HOME_DEFAULT_MODULE_WIDTHS = {
 _HOME_DEFAULT_MODULE_HEIGHTS = {
     "calendar": 2,
 }
+SETTINGS_CONTROL_MIN_HEIGHT = 24
 _SETTINGS_WINDOW_STYLE = """
 QWidget#DesktopCleanerSettings {
     background: rgba(9, 11, 15, 214);
     color: #F8FAFC;
 }
 QWidget#SettingsTitleBar {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 rgba(35, 39, 47, 232),
-        stop:0.55 rgba(22, 25, 31, 226),
-        stop:1 rgba(49, 36, 49, 230));
-    border: 1px solid rgba(255, 255, 255, 54);
-    border-radius: 15px;
+    background: rgba(24, 27, 33, 238);
+    border: 1px solid rgba(255, 255, 255, 34);
+    border-radius: 12px;
 }
 QLabel#SettingsTitleIcon {
-    background: rgba(217, 154, 189, 66);
-    border: 1px solid rgba(217, 154, 189, 126);
-    border-radius: 10px;
-    padding: 5px;
+    background: rgba(217, 154, 189, 44);
+    border: 1px solid rgba(217, 154, 189, 92);
+    border-radius: 8px;
+    padding: 4px;
 }
 QLabel#SettingsTitleText {
     color: #F8FAFC;
@@ -198,46 +209,130 @@ QPushButton#SettingsCloseButton:hover {
     background: rgba(232, 93, 117, 190);
     color: #FFFFFF;
 }
+QWidget#SettingsContentHost,
+QStackedWidget#SettingsPages,
+QWidget#SettingsPageHeader,
+QWidget#DesktopCleanerSettings QScrollArea {
+    background: transparent;
+    border: none;
+}
+QListWidget#SettingsNavigation {
+    background: rgba(22, 25, 31, 224);
+    border: 1px solid rgba(255, 255, 255, 26);
+    border-radius: 10px;
+    outline: none;
+    padding: 4px;
+}
+QListWidget#SettingsNavigation::item {
+    background: transparent;
+    border: none;
+}
 QWidget#DesktopCleanerSettings QListWidget,
-QWidget#DesktopCleanerSettings QStackedWidget,
 QWidget#DesktopCleanerSettings QPlainTextEdit {
-    background: rgba(28, 31, 37, 236);
+    background: rgba(30, 33, 40, 226);
     color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 34);
-    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 30);
+    border-radius: 8px;
     selection-color: #F8FAFC;
     selection-background-color: rgba(217, 154, 189, 78);
 }
-QWidget#DesktopCleanerSettings QListWidget::item {
-    color: #F8FAFC;
-    min-height: 30px;
-    padding: 4px 8px;
-    border-radius: 6px;
-}
 QWidget#DesktopCleanerSettings QListWidget::item:hover {
     background: rgba(255, 255, 255, 20);
-    color: #F8FAFC;
 }
 QWidget#DesktopCleanerSettings QListWidget::item:selected {
     background: rgba(217, 154, 189, 36);
-    border-left: 3px solid #d99abd;
     color: #F8FAFC;
 }
-QWidget#DesktopCleanerSettings QListWidget::item:selected:!active,
-QWidget#DesktopCleanerSettings QListWidget::item:selected:active {
+QWidget#DesktopCleanerSettings QGroupBox {
+    background: rgba(29, 32, 39, 224);
     color: #F8FAFC;
-}
-QWidget#DesktopCleanerSettings QGroupBox,
-QWidget#DesktopCleanerSettings QFrame {
-    background: rgba(31, 34, 40, 238);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 255, 255, 36);
-    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 28);
+    border-radius: 9px;
+    margin-top: 9px;
+    padding-top: 4px;
 }
 QWidget#DesktopCleanerSettings QGroupBox::title {
     subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 6px;
+    left: 12px;
+    padding: 0 5px;
+    color: #F3F4F6;
+    font-weight: 600;
+}
+QLabel#SettingsPageTitle {
+    color: #F8FAFC;
+    font-size: 20px;
+    font-weight: 700;
+}
+QLabel#SettingsPageDescription,
+QLabel#SettingsSectionDescription,
+QLabel#HistoryRowTimestamp,
+QLabel#HistoryRowSummary,
+QLabel#HistoryDetailMeta,
+QLabel#HistoryEmptyState {
+    color: #AEB4C0;
+}
+QLabel#HistoryEmptyState {
+    padding: 24px;
+}
+QLabel#SettingsSectionTitle,
+QLabel#HistoryRowTitle,
+QLabel#HistoryDetailTitle {
+    color: #F3F4F6;
+    font-weight: 600;
+}
+QFrame#SettingsSection,
+QFrame#HistoryDetailPane {
+    background: rgba(29, 32, 39, 224);
+    border: 1px solid rgba(255, 255, 255, 28);
+    border-radius: 9px;
+}
+QFrame#HistoryListRow {
+    background: rgba(31, 34, 41, 210);
+    border: 1px solid rgba(255, 255, 255, 24);
+    border-radius: 8px;
+}
+QFrame#HistoryListRow:hover {
+    background: rgba(39, 42, 50, 226);
+    border-color: rgba(255, 255, 255, 46);
+}
+QFrame#HistoryListRow[selected="true"] {
+    background: rgba(217, 154, 189, 30);
+    border-color: rgba(217, 154, 189, 128);
+}
+QFrame#HomeModuleSettingsRow {
+    background: rgba(255, 255, 255, 10);
+    border: 1px solid rgba(255, 255, 255, 18);
+    border-radius: 7px;
+}
+QLabel#HistoryRowPreview,
+QLabel#HistoryDetailPreview {
+    background: #15171C;
+    border: 1px solid rgba(255, 255, 255, 24);
+    border-radius: 6px;
+}
+QFrame#SettingsActionBar {
+    background: rgba(23, 26, 32, 238);
+    border: 1px solid rgba(255, 255, 255, 30);
+    border-radius: 10px;
+}
+QLabel#SettingsStatusLabel {
+    color: #AEB4C0;
+}
+QLabel#SettingsStatusLabel[state="dirty"] {
+    color: #F2C4DB;
+}
+QLabel#SettingsStatusLabel[state="error"] {
+    color: #F59EAE;
+}
+QPushButton[variant="primary"] {
+    background: rgba(217, 154, 189, 210);
+    color: #111318;
+    border-color: rgba(242, 196, 219, 220);
+    font-weight: 700;
+    min-width: 76px;
+}
+QPushButton[variant="secondary"] {
+    background: rgba(255, 255, 255, 20);
 }
 QWidget#DesktopCleanerSettings QLabel,
 QWidget#DesktopCleanerSettings QCheckBox {
@@ -251,8 +346,9 @@ QWidget#DesktopCleanerSettings QSpinBox {
     background: rgba(43, 47, 55, 236);
     color: #F8FAFC;
     border: 1px solid rgba(255, 255, 255, 42);
-    border-radius: 8px;
+    border-radius: 7px;
     padding: 4px 8px;
+    min-height: __SETTINGS_CONTROL_MIN_HEIGHT__px;
 }
 QWidget#DesktopCleanerSettings QSpinBox::up-button,
 QWidget#DesktopCleanerSettings QSpinBox::down-button {
@@ -297,6 +393,10 @@ QWidget#DesktopCleanerSettings QPushButton:hover {
     background: rgba(61, 66, 76, 242);
     border-color: rgba(255, 255, 255, 74);
 }
+QWidget#DesktopCleanerSettings QPushButton[variant="primary"]:hover {
+    background: rgba(232, 181, 210, 232);
+    color: #111318;
+}
 QWidget#DesktopCleanerSettings QPushButton:pressed {
     background: rgba(217, 154, 189, 220);
     color: #111318;
@@ -309,10 +409,17 @@ QWidget#DesktopCleanerSettings QPushButton:checked {
 QWidget#DesktopCleanerSettings QLineEdit:focus,
 QWidget#DesktopCleanerSettings QComboBox:focus,
 QWidget#DesktopCleanerSettings QSpinBox:focus {
-    border-color: rgba(248, 250, 252, 170);
+    border-color: rgba(217, 154, 189, 190);
     color: #F8FAFC;
 }
-"""
+QWidget#DesktopCleanerSettings QPushButton:disabled,
+QWidget#DesktopCleanerSettings QComboBox:disabled,
+QWidget#DesktopCleanerSettings QLineEdit:disabled {
+    color: rgba(248, 250, 252, 90);
+    background: rgba(43, 47, 55, 120);
+    border-color: rgba(255, 255, 255, 20);
+}
+""".replace("__SETTINGS_CONTROL_MIN_HEIGHT__", str(SETTINGS_CONTROL_MIN_HEIGHT))
 
 
 class SettingsTitleBar(QWidget):
@@ -584,6 +691,8 @@ class FlowLayout(QLayout):
 class ExtensionTagEditor(QWidget):
     """Small preset-and-chip editor for classification rule extensions."""
 
+    changed = Signal()
+
     def __init__(self, extensions: list[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._extensions: list[str] = []
@@ -642,6 +751,7 @@ class ExtensionTagEditor(QWidget):
                 changed = True
         if changed:
             self._rebuild_chips()
+            self.changed.emit()
 
     def add_extension(self, extension: str) -> None:
         normalized = self._normalize_extension(extension)
@@ -650,11 +760,15 @@ class ExtensionTagEditor(QWidget):
         if normalized not in self._extensions:
             self._extensions.append(normalized)
             self._rebuild_chips()
+            self.changed.emit()
 
     def remove_extension(self, extension: str) -> None:
         normalized = extension.strip().lower()
-        self._extensions = [entry for entry in self._extensions if entry != normalized]
-        self._rebuild_chips()
+        remaining = [entry for entry in self._extensions if entry != normalized]
+        if remaining != self._extensions:
+            self._extensions = remaining
+            self._rebuild_chips()
+            self.changed.emit()
 
     def is_flow_layout_enabled(self) -> bool:
         return True
@@ -794,44 +908,6 @@ class PanelListDelegate(QStyledItemDelegate):
         return QSize(220, 42)
 
 
-class HistoryCardWidget(QFrame):
-    def __init__(
-        self,
-        snapshot: object,
-        icon: QIcon,
-        preview_size: QSize,
-        preview_tab_names: list[str] | None = None,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.snapshot_id = str(getattr(snapshot, "id", "") or "")
-        self.preview_tab_names = list(preview_tab_names or [])
-        self.restore_button = QPushButton("恢复", self)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet(
-            "QFrame { background: #242424; border: 1px solid #444; border-radius: 8px; }"
-            "QLabel { color: #ffffff; background: transparent; }"
-        )
-        preview = QLabel(self)
-        pixmap = icon.pixmap(preview_size)
-        preview.setPixmap(pixmap)
-        preview.setFixedSize(preview_size)
-        preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        text = QLabel(
-            f"{getattr(snapshot, 'created_at', '')}\n"
-            f"{_history_reason_label(str(getattr(snapshot, 'reason', '') or ''))}\n"
-            f"{getattr(snapshot, 'group_count', 0)}组 / {getattr(snapshot, 'tab_count', 0)}标签",
-            self,
-        )
-        actions = QHBoxLayout()
-        actions.addStretch(1)
-        actions.addWidget(self.restore_button)
-        layout = QVBoxLayout(self)
-        layout.addWidget(preview)
-        layout.addWidget(text)
-        layout.addLayout(actions)
-
-
 def _history_reason_label(reason: str) -> str:
     labels = {
         "add-item-panel": "新增面板",
@@ -855,10 +931,154 @@ def _history_reason_label(reason: str) -> str:
     return labels.get(reason, "布局变化")
 
 
+class _CurrentPageStack(QStackedWidget):
+    """Report the active settings page size instead of the largest page."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.currentChanged.connect(lambda _index: self.updateGeometry())
+
+    def sizeHint(self) -> QSize:
+        current = self.currentWidget()
+        return current.sizeHint() if current is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        current = self.currentWidget()
+        return (
+            current.minimumSizeHint()
+            if current is not None
+            else super().minimumSizeHint()
+        )
+
+
+class HomeLayoutPreviewWidget(QWidget):
+    """Small, read-only preview of the normalized eight-column Home layout."""
+
+    _COLORS = {
+        "recent": "#4E8FAF",
+        "schedule": "#D58BB0",
+        "bookmarks": "#8F78B5",
+        "calendar": "#5D9B78",
+        "weather": "#C18B4F",
+        "module_manager": "#6E7785",
+    }
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("HomeLayoutPreview")
+        self.setMinimumHeight(220)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._module_layout: dict[str, dict[str, int]] = {}
+        self._visible_modules: list[str] = []
+        self._display_names: dict[str, str] = {}
+
+    def set_state(
+        self,
+        module_layout: dict[str, dict[str, int]],
+        visible_modules: list[str],
+        display_names: dict[str, str],
+    ) -> None:
+        normalized: dict[str, dict[str, int]] = {}
+        for module_id, value in module_layout.items():
+            try:
+                normalized[str(module_id)] = {
+                    "x": int(value.get("x", 0)),
+                    "y": int(value.get("y", 0)),
+                    "w": int(value.get("w", 1)),
+                    "h": int(value.get("h", 1)),
+                }
+            except (AttributeError, TypeError, ValueError):
+                continue
+        self._module_layout = normalized
+        self._visible_modules = [
+            module_id
+            for module_id in visible_modules
+            if module_id in self._module_layout
+        ]
+        self._display_names = dict(display_names)
+        self.update()
+
+    def layout_snapshot(self) -> dict[str, dict[str, int]]:
+        return {
+            module_id: dict(value)
+            for module_id, value in self._module_layout.items()
+        }
+
+    def visible_module_ids(self) -> list[str]:
+        return list(self._visible_modules)
+
+    def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        canvas = self.rect().adjusted(1, 1, -1, -1)
+        painter.setPen(QPen(QColor(255, 255, 255, 38), 1))
+        painter.setBrush(QColor(18, 21, 27, 232))
+        painter.drawRoundedRect(canvas, 10, 10)
+
+        plot = canvas.adjusted(12, 12, -12, -12)
+        visible_layout = [
+            self._module_layout[module_id]
+            for module_id in self._visible_modules
+            if module_id in self._module_layout
+        ]
+        row_count = max(
+            3,
+            min(
+                8,
+                max(
+                    (item["y"] + item["h"] for item in visible_layout),
+                    default=3,
+                ),
+            ),
+        )
+        gap = 4
+        cell_width = max(1.0, (plot.width() - gap * 7) / 8)
+        cell_height = max(1.0, (plot.height() - gap * (row_count - 1)) / row_count)
+
+        painter.setPen(QPen(QColor(255, 255, 255, 18), 1))
+        for column in range(1, 8):
+            x = int(plot.left() + column * (cell_width + gap) - gap / 2)
+            painter.drawLine(x, plot.top(), x, plot.bottom())
+
+        for module_id in self._visible_modules:
+            value = self._module_layout.get(module_id)
+            if value is None or value["y"] >= row_count:
+                continue
+            x = int(plot.left() + value["x"] * (cell_width + gap))
+            y = int(plot.top() + value["y"] * (cell_height + gap))
+            width = int(value["w"] * cell_width + (value["w"] - 1) * gap)
+            height = int(value["h"] * cell_height + (value["h"] - 1) * gap)
+            module_rect = QRect(x, y, max(1, width), max(1, height))
+            color = QColor(self._COLORS.get(module_id, "#6E7785"))
+            color.setAlpha(196)
+            painter.setBrush(color)
+            painter.setPen(QPen(color.lighter(140), 1))
+            painter.drawRoundedRect(module_rect, 7, 7)
+            label_rect = module_rect.adjusted(8, 4, -8, -4)
+            label = self._display_names.get(module_id, module_id)
+            label = f"{label}  {value['w']}x{value['h']}"
+            label = painter.fontMetrics().elidedText(
+                label,
+                Qt.TextElideMode.ElideRight,
+                max(0, label_rect.width()),
+            )
+            painter.setPen(QColor("#F8FAFC"))
+            painter.drawText(
+                label_rect,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+
 class SettingsWindow(QWidget):
     PANEL_COUNT_ROLE = _PANEL_COUNT_ROLE
 
     config_saved = Signal()
+    home_weather_search_requested = Signal(str)
+    home_program_usage_clear_requested = Signal()
     validation_failed = Signal(str)
     restore_desktop_requested = Signal()
     add_item_panel_requested = Signal()
@@ -895,6 +1115,8 @@ class SettingsWindow(QWidget):
         ui_preferences: UiPreferences | None = None,
         takeover_confirmation: Callable[[], bool] | None = None,
         delete_confirmation: Callable[[str, str], tuple[bool, bool]] | None = None,
+        close_decision_provider: Callable[[], str] | None = None,
+        history_restore_confirmation: Callable[[object], bool] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -917,9 +1139,16 @@ class SettingsWindow(QWidget):
         self._group_accent_swatch_buttons: dict[str, QPushButton] = {}
         self._selected_color = self._target_group(config).appearance.background_color
         self._ui_preferences = ui_preferences or UiPreferences()
+        self._pending_group_accent_color = self._ui_preferences.group_accent_color
         self._takeover_confirmation = takeover_confirmation
+        self._close_decision_provider = close_decision_provider
+        self._history_restore_confirmation = history_restore_confirmation
         self._suppress_takeover_signal = False
         self._delete_confirmation = delete_confirmation
+        self._suspend_dirty_tracking = True
+        self._dirty = False
+        self._baseline_configuration = Configuration.from_dict(config.to_dict())
+        self._baseline_group_accent_color = self._ui_preferences.group_accent_color
         self._management_selection_kind = "panel"
         self._selected_tab_id = ""
         self._history_snapshots: list[object] = []
@@ -928,10 +1157,9 @@ class SettingsWindow(QWidget):
         self._active_rule_id = ""
         self._home_module_controls: dict[str, tuple[QCheckBox, QSpinBox, QSpinBox, QPushButton, QPushButton]] = {}
         self._home_layout_reset_requested = False
-        self._appearance_save_timer = QTimer(self)
-        self._appearance_save_timer.setSingleShot(True)
-        self._appearance_save_timer.setInterval(250)
-        self._appearance_save_timer.timeout.connect(self._emit_appearance_save_requested)
+        self._home_weather_saved_payload: dict[str, object] = {}
+        self._home_weather_selected_location: dict[str, object] | None = None
+        self._home_weather_search_query = ""
         self.setObjectName("DesktopCleanerSettings")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet(_SETTINGS_WINDOW_STYLE)
@@ -945,28 +1173,55 @@ class SettingsWindow(QWidget):
         self._resize_start_pos = QPoint()
 
         self._section_list = QListWidget(self)
+        self._section_list.setObjectName("SettingsNavigation")
+        self._section_list.setItemDelegate(SettingsNavigationDelegate(self._section_list))
+        self._section_list.setMouseTracking(True)
+        self._section_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        category_starts = {
+            "面板": "布局",
+            "分类规则": "自动整理",
+            "面板历史": "安全与系统",
+        }
         for name in _SECTIONS:
-            self._section_list.addItem(QListWidgetItem(name))
-        self._section_list.setFixedWidth(140)
+            item = QListWidgetItem(name)
+            item.setData(SETTINGS_NAV_CATEGORY_ROLE, category_starts.get(name, ""))
+            self._section_list.addItem(item)
+        self._section_list.setFixedWidth(176)
 
         self._pages = QStackedWidget(self)
+        self._pages.setObjectName("SettingsPages")
+        self._pages.setMaximumWidth(SETTINGS_CONTENT_MAX_WIDTH)
         self._pages.addWidget(self._build_panel_management_page())
-        self._pages.addWidget(self._build_rules_page())
-        self._pages.addWidget(self._build_history_page())
         self._pages.addWidget(self._build_home_settings_page())
         self._pages.addWidget(self._build_widgets_page())
+        self._pages.addWidget(self._build_rules_page())
+        self._pages.addWidget(self._build_history_page())
         self._pages.addWidget(self._build_diagnostics_page())
         self._pages.addWidget(self._build_other_page())
 
         self._section_list.currentRowChanged.connect(self._pages.setCurrentIndex)
         self._section_list.setCurrentRow(0)
 
-        save_button = QPushButton("保存", self)
-        save_button.clicked.connect(self._save)
+        self._action_bar = SettingsActionBar(self)
+        self._save_button = self._action_bar.apply_button
+        self._discard_button = self._action_bar.discard_button
+        self._settings_status_label = self._action_bar.status_label
+        self._action_bar.apply_clicked.connect(self._save)
+        self._action_bar.discard_clicked.connect(self._discard_pending_changes)
 
         body = QHBoxLayout()
+        body.setSpacing(10)
         body.addWidget(self._section_list)
-        body.addWidget(self._pages, stretch=1)
+        self._content_host = QWidget(self)
+        self._content_host.setObjectName("SettingsContentHost")
+        content_layout = QHBoxLayout(self._content_host)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.addStretch(1)
+        content_layout.addWidget(self._pages, stretch=100)
+        content_layout.addStretch(1)
+        body.addWidget(self._content_host, stretch=1)
 
         self._title_bar = SettingsTitleBar(self)
         self._title_label = self._title_bar.title_label
@@ -979,11 +1234,125 @@ class SettingsWindow(QWidget):
         layout.setSpacing(8)
         layout.addWidget(self._title_bar)
         layout.addLayout(body)
-        layout.addWidget(save_button, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self._action_bar)
+
+        self._connect_dirty_tracking()
+        self._suspend_dirty_tracking = False
+        self._set_clean_state("没有未应用的更改")
+
+    def _connect_dirty_tracking(self) -> None:
+        for edit in self.findChildren(QLineEdit):
+            if not edit.isReadOnly() and not edit.property("settingsIgnoreDirty"):
+                edit.textChanged.connect(self._mark_dirty)
+        for edit in self.findChildren(QPlainTextEdit):
+            if not edit.isReadOnly():
+                edit.textChanged.connect(self._mark_dirty)
+        for checkbox in self.findChildren(QCheckBox):
+            checkbox.toggled.connect(self._mark_dirty)
+        for combo in self.findChildren(QComboBox):
+            combo.currentIndexChanged.connect(self._mark_dirty)
+        for spinbox in self.findChildren(QSpinBox):
+            spinbox.valueChanged.connect(self._mark_dirty)
+        for slider in self.findChildren(QSlider):
+            slider.valueChanged.connect(self._mark_dirty)
+        if hasattr(self._home_schedule_editor, "changed"):
+            self._home_schedule_editor.changed.connect(self._mark_dirty)
+        if hasattr(self, "_home_bookmarks_editor"):
+            self._home_bookmarks_editor.changed.connect(self._mark_dirty)
+        for editor in self.findChildren(ExtensionTagEditor):
+            if hasattr(editor, "changed"):
+                editor.changed.connect(self._mark_dirty)
+
+    def has_pending_changes(self) -> bool:
+        return self._dirty
+
+    def _mark_dirty(self, *_args: object) -> None:
+        if self._suspend_dirty_tracking:
+            return
+        self._dirty = True
+        self._action_bar.set_state("dirty", "有未应用的更改")
+
+    def _set_clean_state(self, message: str = "已应用") -> None:
+        self._dirty = False
+        self._action_bar.set_state("clean", message)
+
+    def _set_error_state(self, message: str) -> None:
+        self._action_bar.set_state("error", message)
+
+    def _capture_settings_baseline(self) -> None:
+        self._baseline_configuration = Configuration.from_dict(self._config.to_dict())
+        self._baseline_group_accent_color = self._ui_preferences.group_accent_color
+        self._pending_group_accent_color = self._ui_preferences.group_accent_color
+
+    def _restore_live_appearance_from_baseline(self) -> None:
+        baseline = self._baseline_configuration
+        self._config.appearance_defaults.background_color = (
+            baseline.appearance_defaults.background_color
+        )
+        self._config.appearance_defaults.background_opacity = (
+            baseline.appearance_defaults.background_opacity
+        )
+        baseline_groups = {group.id: group for group in baseline.panel_groups}
+        for group in self._config.panel_groups:
+            source = baseline_groups.get(group.id)
+            if source is None:
+                continue
+            group.appearance.background_color = source.appearance.background_color
+            group.appearance.background_opacity = source.appearance.background_opacity
+        target = baseline_groups.get(self._group_id)
+        if target is not None:
+            self.appearance_live_changed.emit(
+                self._group_id,
+                target.appearance.background_color,
+                target.appearance.background_opacity,
+            )
+
+    def _discard_pending_changes(self) -> None:
+        if not self._dirty:
+            return
+        self._suspend_dirty_tracking = True
+        try:
+            self._restore_live_appearance_from_baseline()
+            self._pending_group_accent_color = self._baseline_group_accent_color
+            self.set_configuration(self._config, group_id=self._group_id)
+            self._sync_group_accent_swatch_states()
+        finally:
+            self._suspend_dirty_tracking = False
+        self._set_clean_state("已撤销未应用的更改")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._dirty:
+            decision = self._close_decision()
+            if decision == "apply":
+                if not self._save():
+                    event.ignore()
+                    return
+            elif decision == "discard":
+                self._discard_pending_changes()
+            else:
+                event.ignore()
+                return
         self.hide()
         event.ignore()
+
+    def _close_decision(self) -> str:
+        if self._close_decision_provider is not None:
+            return str(self._close_decision_provider() or "cancel").lower()
+        box = QMessageBox(self)
+        box.setWindowTitle("尚未应用更改")
+        box.setText("设置中还有未应用的更改。")
+        box.setInformativeText("应用后关闭，或放弃本次修改。")
+        apply_button = box.addButton("应用", QMessageBox.ButtonRole.AcceptRole)
+        discard_button = box.addButton("放弃", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(apply_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is apply_button:
+            return "apply"
+        if clicked is discard_button:
+            return "discard"
+        return "cancel"
 
     _RESIZE_MARGIN = 8
 
@@ -1072,7 +1441,23 @@ class SettingsWindow(QWidget):
 
     def resizeEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         super().resizeEvent(event)
+        self._reflow_responsive_settings_layouts()
         self._reflow_history_grid_if_needed()
+
+    def _reflow_responsive_settings_layouts(self) -> None:
+        available = min(SETTINGS_CONTENT_MAX_WIDTH, max(0, self.width() - 220))
+        compact = available < SETTINGS_COMPACT_BREAKPOINT
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if compact
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if hasattr(self, "_panel_management_body"):
+            self._panel_management_body.setDirection(direction)
+            self._panel_group_list.setMaximumHeight(180 if compact else 16777215)
+        if hasattr(self, "_rules_body_layout"):
+            self._rules_body_layout.setDirection(direction)
+            self._rule_list.setMaximumHeight(170 if compact else 16777215)
 
     def _target_group(self, config: Configuration | None = None):
         config = config or self._config
@@ -1087,26 +1472,50 @@ class SettingsWindow(QWidget):
         *,
         group_id: str | None = None,
     ) -> None:
-        self._config = config
-        if group_id is not None:
-            self._group_id = group_id
-        self._desktop_path_edit.setText(config.desktop.path)
-        self._set_takeover_checkbox_silently(config.desktop.takeover_enabled)
-        self._startup_checkbox.setChecked(config.desktop.startup_enabled)
-        self._update_takeover_status_label()
-        self._selected_screen_id = self._target_group(config).screen_id or config.desktop.primary_screen_id
-        self._reload_screen_layout(config)
-        self._reload_panel_management(config)
-        self._reload_rules_editor()
-        self._sync_home_settings_page(config)
-        group = self._target_group(config)
-        self._sync_appearance_controls_from_group(group)
-        self._sync_new_item_placement_combo()
+        previous = self._suspend_dirty_tracking
+        self._suspend_dirty_tracking = True
+        try:
+            self._config = config
+            if group_id is not None:
+                self._group_id = group_id
+            self._desktop_path_edit.setText(config.desktop.path)
+            self._set_takeover_checkbox_silently(config.desktop.takeover_enabled)
+            self._startup_checkbox.setChecked(config.desktop.startup_enabled)
+            self._update_takeover_status_label()
+            self._selected_screen_id = (
+                self._target_group(config).screen_id or config.desktop.primary_screen_id
+            )
+            self._reload_screen_layout(config)
+            self._reload_panel_management(config)
+            self._reload_rules_editor()
+            self._sync_home_settings_page(config)
+            group = self._target_group(config)
+            self._sync_appearance_controls_from_group(group)
+            self._sync_new_item_placement_combo()
+            self._capture_settings_baseline()
+        finally:
+            self._suspend_dirty_tracking = previous
+        self._set_clean_state("没有未应用的更改")
 
     def visible_section_names(self) -> list[str]:
         return list(_SECTIONS)
 
     def select_section(self, name: str) -> bool:
+        if name in {"modules", "schedule", "bookmarks", "weather"}:
+            self._section_list.setCurrentRow(_SECTIONS.index("主标签页设置"))
+            self._select_home_settings_section({"modules": 0, "schedule": 1}.get(name, 2))
+            target = {
+                "modules": self._home_reduced_motion,
+                "schedule": self._home_schedule_editor.findChild(QPushButton, "HomeScheduleAddButton"),
+                "bookmarks": self._home_bookmarks_editor.name_edit,
+                "weather": self._home_weather_city_input,
+            }[name]
+            if target is not None:
+                target.setFocus(Qt.FocusReason.OtherFocusReason)
+                scroll = self.findChild(QScrollArea, "HomeSettingsPageScroll")
+                if scroll:
+                    scroll.ensureWidgetVisible(target)
+            return True
         try:
             row = _SECTIONS.index(name)
         except ValueError:
@@ -1196,15 +1605,27 @@ class SettingsWindow(QWidget):
     def _build_panel_management_page(self) -> QWidget:
         page = QWidget(self)
         self._panel_management_page = page
-        layout = QHBoxLayout(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        layout.addWidget(
+            SettingsPageHeader(
+                "面板",
+                "管理桌面面板、标签和视觉样式。",
+                page,
+            )
+        )
+        body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._panel_management_body = body
+        body.setSpacing(12)
         left = QVBoxLayout()
-        left.addWidget(QLabel("面板", page))
+        left.addWidget(QLabel("面板列表", page))
         self._panel_group_list = QListWidget(page)
         self._panel_group_list.setItemDelegate(PanelListDelegate(self._panel_group_list))
         self._panel_group_list.currentRowChanged.connect(self._select_panel_group_row)
         self._panel_group_list.itemDoubleClicked.connect(self._rename_panel_from_item)
         left.addWidget(self._panel_group_list, stretch=1)
-        layout.addLayout(left, stretch=1)
+        body.addLayout(left, stretch=1)
 
         right = QVBoxLayout()
         self._management_add_button = QPushButton("+", page)
@@ -1252,9 +1673,13 @@ class SettingsWindow(QWidget):
         right.addWidget(self._panel_tab_list, stretch=1)
         appearance = self._build_appearance_page()
         right.addWidget(appearance)
-        layout.addLayout(right, stretch=2)
+        body.addLayout(right, stretch=2)
+        layout.addLayout(body, stretch=1)
         self._reload_panel_management(self._config)
-        return page
+        return self._scrollable_settings_page(
+            page,
+            object_name="PanelSettingsPageScroll",
+        )
 
     def _reload_screen_layout(self, config: Configuration) -> None:
         current = self._selected_screen_id or self._target_group(config).screen_id or config.desktop.primary_screen_id
@@ -1429,7 +1854,15 @@ class SettingsWindow(QWidget):
         page = QWidget(self)
         self._rules_page = page
         layout = QVBoxLayout(page)
-        layout.addWidget(QLabel("分类规则：按文件类型显示到哪个标签。", page))
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        layout.addWidget(
+            SettingsPageHeader(
+                "分类规则",
+                "定义文件类型与目标标签，未匹配项目保留在其他分类。",
+                page,
+            )
+        )
         custom_row = QHBoxLayout()
         self._custom_type_name_edit = QLineEdit(page)
         self._custom_type_name_edit.setPlaceholderText("自定义类型名称")
@@ -1441,7 +1874,8 @@ class SettingsWindow(QWidget):
         custom_row.addWidget(self._create_custom_type_button)
         custom_row.addWidget(self._delete_custom_rule_button)
         layout.addLayout(custom_row)
-        body = QHBoxLayout()
+        body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._rules_body_layout = body
         self._rule_list = QListWidget(page)
         self._rule_list.currentRowChanged.connect(self._select_rule_row)
         body.addWidget(self._rule_list, stretch=1)
@@ -1469,7 +1903,8 @@ class SettingsWindow(QWidget):
             self._rule_preset_buttons[preset] = button
         self._rule_preset_host.setFixedHeight(72)
         self._rule_detail_card = QFrame(page)
-        self._rule_detail_card.setFrameShape(QFrame.Shape.StyledPanel)
+        self._rule_detail_card.setObjectName("SettingsSection")
+        self._rule_detail_card.setFrameShape(QFrame.Shape.NoFrame)
         self._rule_detail_card.setMaximumHeight(520)
         self._rule_detail_layout = QVBoxLayout(self._rule_detail_card)
         self._rule_detail_layout.setContentsMargins(12, 12, 12, 12)
@@ -1491,7 +1926,10 @@ class SettingsWindow(QWidget):
         body.addLayout(detail, stretch=2)
         layout.addLayout(body, stretch=1)
         self._reload_rules_editor()
-        return page
+        return self._scrollable_settings_page(
+            page,
+            object_name="RuleSettingsPageScroll",
+        )
 
     def _build_appearance_page(self) -> QWidget:
         page = QWidget(self)
@@ -1559,49 +1997,97 @@ class SettingsWindow(QWidget):
     def _build_history_page(self) -> QWidget:
         page = QWidget(self)
         layout = QVBoxLayout(page)
-        layout.addWidget(QLabel("面板历史", page))
-        self._history_card_preview_size = QSize(420, 240)
-        self._history_grid_columns = 2
-        self._history_cards: list[HistoryCardWidget] = []
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        layout.addWidget(
+            SettingsPageHeader(
+                "面板历史",
+                "查看保存的布局状态，确认影响后再恢复。",
+                page,
+            )
+        )
+        self._history_card_preview_size = QSize(160, 90)
+        self._history_detail_preview_size = QSize(640, 360)
+        self._history_cards: list[HistoryListRow] = []
+        self._history_content_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._history_content_layout.setContentsMargins(0, 0, 0, 0)
+        self._history_content_layout.setSpacing(10)
         self._history_scroll = QScrollArea(page)
+        self._history_scroll.setObjectName("HistoryListScroll")
         self._history_scroll.setWidgetResizable(True)
-        self._history_grid_host = QWidget(self._history_scroll)
-        self._history_grid_layout = QGridLayout(self._history_grid_host)
-        self._history_grid_layout.setSpacing(10)
-        self._history_scroll.setWidget(self._history_grid_host)
-        layout.addWidget(self._history_scroll, stretch=1)
-        return page
+        self._history_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._history_scroll.viewport().setAutoFillBackground(False)
+        self._history_scroll.viewport().setStyleSheet("background: transparent;")
+        self._history_list_host = QWidget(self._history_scroll)
+        self._history_list_host.setObjectName("HistoryListHost")
+        self._history_list_host.setStyleSheet("background: transparent;")
+        self._history_list_layout = QVBoxLayout(self._history_list_host)
+        self._history_list_layout.setContentsMargins(0, 0, 0, 0)
+        self._history_list_layout.setSpacing(8)
+        self._history_list_layout.addStretch(1)
+        self._history_scroll.setWidget(self._history_list_host)
+        self._history_detail = HistoryDetailPane(page)
+        self._history_detail.clear_snapshot()
+        self._history_detail.restore_requested.connect(self._request_history_restore)
+        self._history_content_layout.addWidget(self._history_scroll, 3)
+        self._history_content_layout.addWidget(self._history_detail, 2)
+        layout.addLayout(self._history_content_layout, stretch=1)
+        return self._scrollable_settings_page(
+            page,
+            object_name="HistorySettingsPageScroll",
+        )
 
     def _build_home_settings_page(self) -> QWidget:
         page = QWidget(self)
+        page.setObjectName("HomeSettingsPageContent")
         self._home_settings_page = page
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
-        layout.addWidget(QLabel("主标签页设置", page))
+        layout.addWidget(
+            SettingsPageHeader(
+                "主标签页设置",
+                "配置模块布局、日程、收藏和天气数据。",
+                page,
+            )
+        )
 
         modules_group = QGroupBox("首页模块", page)
         modules_layout = QVBoxLayout(modules_group)
+        self._home_reduced_motion = QCheckBox("减少动效", modules_group)
+        self._home_reduced_motion.setObjectName("HomeReducedMotion")
+        modules_layout.addWidget(self._home_reduced_motion)
         self._home_module_controls = {}
         registry = BuiltinWidgetRegistry()
         self._home_module_order = [
             definition.id for definition in registry.home_plugin().module_definitions()
         ]
         for definition in registry.home_plugin().module_definitions():
-            row = QHBoxLayout()
-            toggle = QCheckBox(definition.display_name, modules_group)
+            row_host = QFrame(modules_group)
+            row_host.setObjectName("HomeModuleSettingsRow")
+            row = QHBoxLayout(row_host)
+            row.setContentsMargins(8, 5, 8, 5)
+            row.setSpacing(6)
+            toggle = QCheckBox(definition.display_name, row_host)
             toggle.setObjectName(f"HomeSettingsModuleToggle-{definition.id}")
-            width_spin = QSpinBox(modules_group)
+            width_spin = QSpinBox(row_host)
             width_spin.setObjectName(f"HomeSettingsModuleWidth-{definition.id}")
             width_spin.setRange(definition.layout_min_w, definition.layout_max_w)
             width_spin.setSuffix(" 宽")
-            height_spin = QSpinBox(modules_group)
+            height_spin = QSpinBox(row_host)
             height_spin.setObjectName(f"HomeSettingsModuleHeight-{definition.id}")
             height_spin.setRange(definition.layout_min_h, definition.layout_max_h)
             height_spin.setSuffix(" 高")
-            up_button = QPushButton("上移", modules_group)
+            up_button = QPushButton("", row_host)
             up_button.setObjectName(f"HomeSettingsModuleUp-{definition.id}")
-            down_button = QPushButton("下移", modules_group)
+            up_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowUp))
+            up_button.setToolTip("上移模块")
+            down_button = QPushButton("", row_host)
             down_button.setObjectName(f"HomeSettingsModuleDown-{definition.id}")
+            down_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowDown))
+            down_button.setToolTip("下移模块")
+            up_button.setFixedSize(32, 30)
+            down_button.setFixedSize(32, 30)
             up_button.clicked.connect(
                 lambda _checked=False, module_id=definition.id: self._move_home_settings_module(module_id, -1)
             )
@@ -1613,7 +2099,7 @@ class SettingsWindow(QWidget):
             row.addWidget(height_spin)
             row.addWidget(up_button)
             row.addWidget(down_button)
-            modules_layout.addLayout(row)
+            modules_layout.addWidget(row_host)
             self._home_module_controls[definition.id] = (
                 toggle,
                 width_spin,
@@ -1621,40 +2107,349 @@ class SettingsWindow(QWidget):
                 up_button,
                 down_button,
             )
-        reset_button = QPushButton("重置布局", modules_group)
+        reset_button = QPushButton("应用推荐布局", modules_group)
         reset_button.setObjectName("HomeSettingsResetLayoutButton")
         reset_button.clicked.connect(self._reset_home_settings_layout)
         modules_layout.addWidget(reset_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(modules_group)
 
+        usage_group = QGroupBox("常用程序统计", page)
+        usage_layout = QHBoxLayout(usage_group)
+        usage_layout.addWidget(QLabel("按启动次数排列，仅统计有可见窗口的程序。", usage_group), 1)
+        self._home_program_usage_window_combo = QComboBox(usage_group)
+        self._home_program_usage_window_combo.setObjectName(
+            "HomeProgramUsageWindowCombo"
+        )
+        self._home_program_usage_window_combo.addItem("近 7 天", 7)
+        self._home_program_usage_window_combo.addItem("近 30 天", 30)
+        usage_layout.addWidget(self._home_program_usage_window_combo)
+        clear_usage_button = QPushButton("清除统计", usage_group)
+        clear_usage_button.setObjectName("HomeProgramUsageClearButton")
+        clear_usage_button.clicked.connect(self._confirm_clear_program_usage)
+        usage_layout.addWidget(clear_usage_button)
+        layout.addWidget(usage_group)
+
         content_group = QGroupBox("模块内容", page)
         content_layout = QVBoxLayout(content_group)
         content_layout.addWidget(QLabel("日程提醒", content_group))
-        self._home_reminders_edit = QPlainTextEdit(content_group)
-        self._home_reminders_edit.setObjectName("HomeSettingsRemindersEdit")
-        self._home_reminders_edit.setPlaceholderText("09:00 复盘\n18:00 备忘")
-        self._home_reminders_edit.setFixedHeight(76)
-        content_layout.addWidget(self._home_reminders_edit)
+        self._home_schedule_editor = HomeScheduleEditor(content_group)
+        content_layout.addWidget(self._home_schedule_editor)
 
         content_layout.addWidget(QLabel("网络收藏", content_group))
-        self._home_bookmarks_edit = QPlainTextEdit(content_group)
-        self._home_bookmarks_edit.setObjectName("HomeSettingsBookmarksEdit")
-        self._home_bookmarks_edit.setPlaceholderText("名称 | https://example.com")
-        self._home_bookmarks_edit.setFixedHeight(76)
-        content_layout.addWidget(self._home_bookmarks_edit)
+        self._home_bookmarks_editor = HomeBookmarksEditor(content_group)
+        content_layout.addWidget(self._home_bookmarks_editor)
 
         weather_form = QFormLayout()
         self._home_weather_city_input = QLineEdit(content_group)
         self._home_weather_city_input.setObjectName("HomeSettingsWeatherCityInput")
+        self._home_weather_city_input.setPlaceholderText("\u8f93\u5165\u4e2d\u6587\u6216\u82f1\u6587\u57ce\u5e02\u540d")
+        self._home_weather_search_button = QPushButton("\u641c\u7d22", content_group)
+        self._home_weather_search_button.setObjectName("HomeSettingsWeatherSearchButton")
+        weather_search_row = QHBoxLayout()
+        weather_search_row.setContentsMargins(0, 0, 0, 0)
+        weather_search_row.addWidget(self._home_weather_city_input, 1)
+        weather_search_row.addWidget(self._home_weather_search_button)
+        weather_form.addRow("\u5929\u6c14\u57ce\u5e02", weather_search_row)
+
+        self._home_weather_location_combo = QComboBox(content_group)
+        self._home_weather_location_combo.setObjectName("HomeSettingsWeatherLocationCombo")
+        self._home_weather_location_combo.addItem("\u8bf7\u5148\u641c\u7d22\u5e76\u9009\u62e9\u57ce\u5e02", None)
+        self._home_weather_location_combo.setEnabled(False)
+        weather_form.addRow("\u641c\u7d22\u7ed3\u679c", self._home_weather_location_combo)
+
         self._home_weather_summary_input = QLineEdit(content_group)
         self._home_weather_summary_input.setObjectName("HomeSettingsWeatherSummaryInput")
-        weather_form.addRow("天气城市", self._home_weather_city_input)
-        weather_form.addRow("天气摘要", self._home_weather_summary_input)
+        self._home_weather_summary_input.setReadOnly(True)
+        weather_form.addRow("\u5f53\u524d\u5929\u6c14", self._home_weather_summary_input)
         content_layout.addLayout(weather_form)
+
+        self._home_weather_search_status = QLabel(
+            "\u641c\u7d22\u540e\u9009\u62e9\u51c6\u786e\u7684\u57ce\u5e02\u3002",
+            content_group,
+        )
+        self._home_weather_search_status.setObjectName("HomeSettingsWeatherSearchStatus")
+        self._home_weather_search_status.setWordWrap(True)
+        content_layout.addWidget(self._home_weather_search_status)
+        attribution = QLabel(
+            "\u5929\u6c14\u6570\u636e\uff1aOpen-Meteo\uff1b\u641c\u7d22\u6570\u636e \u00a9 OpenStreetMap contributors",
+            content_group,
+        )
+        attribution.setObjectName("HomeSettingsWeatherAttribution")
+        attribution.setWordWrap(True)
+        content_layout.addWidget(attribution)
+
+        self._home_weather_search_button.clicked.connect(
+            self._request_home_weather_search
+        )
+        self._home_weather_city_input.returnPressed.connect(
+            self._request_home_weather_search
+        )
+        self._home_weather_city_input.textEdited.connect(
+            self._on_home_weather_city_edited
+        )
+        self._home_weather_location_combo.currentIndexChanged.connect(
+            self._on_home_weather_location_selected
+        )
         layout.addWidget(content_group)
+        layout.removeWidget(modules_group)
+        layout.removeWidget(usage_group)
+        layout.removeWidget(content_group)
+
+        content_layout.removeWidget(self._home_schedule_editor)
+        for child in content_group.children():
+            if (
+                isinstance(child, QLabel)
+                and child.text() == "\u65e5\u7a0b\u63d0\u9192"
+            ):
+                child.hide()
+                break
+        content_group.setTitle("\u6536\u85cf\u4e0e\u5929\u6c14")
+
+        section_nav = QHBoxLayout()
+        section_nav.setContentsMargins(0, 0, 0, 0)
+        section_nav.setSpacing(6)
+        self._home_settings_section_buttons: list[QPushButton] = []
+        section_specs = (
+            ("layout", "\u5e03\u5c40"),
+            ("schedule", "\u65e5\u7a0b"),
+            ("content", "\u5185\u5bb9\u4e0e\u6570\u636e"),
+        )
+        for index, (section_id, label) in enumerate(section_specs):
+            button = QPushButton(label, page)
+            button.setObjectName(f"HomeSettingsSection-{section_id}")
+            button.setProperty("class", "HomeSettingsSectionButton")
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setMinimumWidth(104)
+            button.clicked.connect(
+                lambda checked=False, target=index: (
+                    self._select_home_settings_section(target)
+                    if checked
+                    else None
+                )
+            )
+            section_nav.addWidget(button)
+            self._home_settings_section_buttons.append(button)
+        section_nav.addStretch(1)
+
+        self._home_settings_section_stack = _CurrentPageStack(page)
+        self._home_settings_section_stack.setObjectName(
+            "HomeSettingsSectionStack"
+        )
+        self._home_settings_section_stack.setStyleSheet(
+            "QStackedWidget#HomeSettingsSectionStack {"
+            " background: transparent; border: none; }"
+        )
+
+        layout_page = QWidget(self._home_settings_section_stack)
+        layout_page.setObjectName("HomeSettingsLayoutSection")
+        layout_page_layout = QVBoxLayout(layout_page)
+        layout_page_layout.setContentsMargins(0, 0, 0, 0)
+        layout_page_layout.setSpacing(10)
+        preview_group = QGroupBox("\u5e03\u5c40\u9884\u89c8", layout_page)
+        preview_layout = QVBoxLayout(preview_group)
+        self._home_layout_preview = HomeLayoutPreviewWidget(preview_group)
+        preview_layout.addWidget(self._home_layout_preview)
+        layout_page_layout.addWidget(preview_group)
+        layout_page_layout.addWidget(modules_group)
+        layout_page_layout.addStretch(1)
+
+        schedule_page = QWidget(self._home_settings_section_stack)
+        schedule_page.setObjectName("HomeSettingsScheduleSection")
+        schedule_page_layout = QVBoxLayout(schedule_page)
+        schedule_page_layout.setContentsMargins(0, 0, 0, 0)
+        schedule_group = QGroupBox("\u65e5\u7a0b\u63d0\u9192", schedule_page)
+        schedule_layout = QVBoxLayout(schedule_group)
+        schedule_layout.addWidget(self._home_schedule_editor)
+        schedule_page_layout.addWidget(schedule_group)
+        schedule_page_layout.addStretch(1)
+
+        content_page = QWidget(self._home_settings_section_stack)
+        content_page.setObjectName("HomeSettingsContentSection")
+        content_page_layout = QVBoxLayout(content_page)
+        content_page_layout.setContentsMargins(0, 0, 0, 0)
+        content_page_layout.setSpacing(10)
+        content_page_layout.addWidget(usage_group)
+        content_page_layout.addWidget(content_group)
+        content_page_layout.addStretch(1)
+
+        self._home_settings_section_stack.addWidget(layout_page)
+        self._home_settings_section_stack.addWidget(schedule_page)
+        self._home_settings_section_stack.addWidget(content_page)
+        layout.insertLayout(1, section_nav)
+        layout.insertWidget(2, self._home_settings_section_stack)
+
+        self._home_module_display_names = {
+            definition.id: definition.display_name
+            for definition in registry.home_plugin().module_definitions()
+        }
+        for controls in self._home_module_controls.values():
+            toggle, width_spin, height_spin, _up_button, _down_button = controls
+            toggle.toggled.connect(self._refresh_home_layout_preview)
+            width_spin.valueChanged.connect(self._refresh_home_layout_preview)
+            height_spin.valueChanged.connect(self._refresh_home_layout_preview)
+        self._select_home_settings_section(0)
         layout.addStretch(1)
         self._sync_home_settings_page(self._config)
-        return page
+        return self._scrollable_settings_page(
+            page,
+            object_name="HomeSettingsPageScroll",
+        )
+
+    def _scrollable_settings_page(
+        self,
+        page: QWidget,
+        *,
+        object_name: str,
+        maximum_content_width: int = SETTINGS_CONTENT_MAX_WIDTH,
+    ) -> QScrollArea:
+        page.setMaximumWidth(maximum_content_width)
+        scroll = QScrollArea(self)
+        scroll.setObjectName(object_name)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setAlignment(
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop
+        )
+        scroll.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        scroll.viewport().setAutoFillBackground(False)
+        scroll.setStyleSheet(
+            f"QScrollArea#{object_name} {{ background: transparent; border: none; }}"
+            f"QScrollArea#{object_name} > QWidget > QWidget {{ background: transparent; }}"
+        )
+        scroll.setWidget(page)
+        return scroll
+
+    def _confirm_clear_program_usage(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("清除常用程序统计")
+        box.setText("确定清除已记录的程序启动次数吗？")
+        box.setInformativeText("清除后将从零开始重新统计，此操作无法撤销。")
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self.home_program_usage_clear_requested.emit()
+
+    def _request_home_weather_search(self) -> None:
+        query = " ".join(self._home_weather_city_input.text().split())
+        if not query:
+            self._home_weather_search_status.setText("\u8bf7\u5148\u8f93\u5165\u57ce\u5e02\u540d\u3002")
+            return
+        self._home_weather_search_query = query
+        self._home_weather_search_button.setEnabled(False)
+        self._home_weather_search_status.setText("\u6b63\u5728\u641c\u7d22\u57ce\u5e02\u2026")
+        blocked = self._home_weather_location_combo.blockSignals(True)
+        self._home_weather_location_combo.clear()
+        self._home_weather_location_combo.addItem("\u6b63\u5728\u641c\u7d22\u2026", None)
+        self._home_weather_location_combo.setEnabled(False)
+        self._home_weather_location_combo.blockSignals(blocked)
+        self.home_weather_search_requested.emit(query)
+
+    def _on_home_weather_city_edited(self, _text: str) -> None:
+        self._home_weather_selected_location = None
+        self._home_weather_search_status.setText(
+            "\u8bf7\u641c\u7d22\u5e76\u9009\u62e9\u51c6\u786e\u7684\u57ce\u5e02\u3002"
+        )
+
+    def _on_home_weather_location_selected(self, index: int) -> None:
+        payload = self._home_weather_location_combo.itemData(index)
+        if not isinstance(payload, dict):
+            return
+        self._home_weather_selected_location = dict(payload)
+        self._home_weather_city_input.setText(str(payload.get("city") or ""))
+        self._home_weather_summary_input.clear()
+        self._home_weather_search_status.setText(
+            f"\u5df2\u9009\u62e9\uff1a{self._home_weather_location_combo.itemText(index)}"
+        )
+
+    def set_home_weather_location_results(
+        self,
+        query: str,
+        locations: list[object],
+        *,
+        error: str = "",
+    ) -> None:
+        if " ".join(str(query).split()).casefold() != " ".join(
+            self._home_weather_city_input.text().split()
+        ).casefold():
+            return
+        self._home_weather_search_button.setEnabled(True)
+        blocked = self._home_weather_location_combo.blockSignals(True)
+        self._home_weather_location_combo.clear()
+        self._home_weather_location_combo.addItem("\u8bf7\u9009\u62e9\u57ce\u5e02", None)
+        added = 0
+        for location in locations:
+            payload = self._home_weather_location_payload(location)
+            if payload is None:
+                continue
+            label_parts = [
+                str(payload.get(key) or "").strip()
+                for key in ("city", "admin1", "country")
+            ]
+            label = ", ".join(dict.fromkeys(part for part in label_parts if part))
+            self._home_weather_location_combo.addItem(label, payload)
+            added += 1
+        self._home_weather_location_combo.setCurrentIndex(0)
+        self._home_weather_location_combo.setEnabled(added > 0)
+        self._home_weather_location_combo.blockSignals(blocked)
+        if error:
+            self._home_weather_search_status.setText(str(error))
+        elif added:
+            self._home_weather_search_status.setText(
+                "\u8bf7\u9009\u62e9\u56fd\u5bb6\u548c\u5730\u533a\u6b63\u786e\u7684\u57ce\u5e02\u3002"
+            )
+        else:
+            self._home_weather_search_status.setText(
+                "\u672a\u627e\u5230\u5339\u914d\u57ce\u5e02\uff0c\u8bf7\u5c1d\u8bd5\u5176\u4ed6\u540d\u79f0\u3002"
+            )
+
+    def _home_weather_location_payload(
+        self,
+        location: object,
+    ) -> dict[str, object] | None:
+        if isinstance(location, dict):
+            source = location
+            value = lambda key, default="": source.get(key, default)
+        else:
+            value = lambda key, default="": getattr(location, key, default)
+        try:
+            latitude = float(value("latitude"))
+            longitude = float(value("longitude"))
+        except (TypeError, ValueError):
+            return None
+        city = str(value("name") or value("city") or "").strip()
+        if not city:
+            return None
+        return {
+            "city": city,
+            "country": str(value("country") or "").strip(),
+            "admin1": str(value("admin1") or "").strip(),
+            "latitude": latitude,
+            "longitude": longitude,
+            "location_provider": str(
+                value("provider") or value("location_provider") or ""
+            ).strip(),
+        }
+
+    def _home_weather_selection_is_valid(self) -> bool:
+        city = " ".join(self._home_weather_city_input.text().split())
+        if not city:
+            return True
+        selected = self._home_weather_selected_location
+        if isinstance(selected, dict):
+            selected_city = " ".join(str(selected.get("city") or "").split())
+            if selected_city.casefold() == city.casefold():
+                return True
+        saved_city = " ".join(
+            str(self._home_weather_saved_payload.get("city") or "").split()
+        )
+        return bool(saved_city and saved_city.casefold() == city.casefold())
 
     def _home_tab_for_config(self, config: Configuration):
         for tab in config.panel_tabs:
@@ -1727,6 +2522,7 @@ class SettingsWindow(QWidget):
             return
         config = config or self._config
         settings = self._home_settings_from_config(config)
+        self._home_reduced_motion.setChecked(bool(settings.get("reduced_motion", False)))
         visible_modules = [
             str(entry)
             for entry in settings.get("modules", [])
@@ -1745,42 +2541,132 @@ class SettingsWindow(QWidget):
             width_spin.setValue(width)
             height_spin.setValue(height)
         self._sync_home_order_buttons()
+        usage_days = 30 if settings.get("program_usage_window_days") == 30 else 7
+        usage_index = self._home_program_usage_window_combo.findData(usage_days)
+        self._home_program_usage_window_combo.setCurrentIndex(max(0, usage_index))
 
         module_settings = settings.get("module_settings")
         modules = module_settings if isinstance(module_settings, dict) else {}
         schedule = modules.get("schedule") if isinstance(modules.get("schedule"), dict) else {}
         reminders = schedule.get("reminders", settings.get("reminders", []))
-        reminder_lines: list[str] = []
-        if isinstance(reminders, list):
-            for item in reminders:
-                if isinstance(item, dict):
-                    text = str(item.get("text") or item.get("title") or "").strip()
-                else:
-                    text = str(item).strip()
-                if text:
-                    reminder_lines.append(text)
-        self._home_reminders_edit.setPlainText("\n".join(reminder_lines))
-
+        self._home_schedule_editor.set_entries(
+            list(reminders) if isinstance(reminders, list) else []
+        )
         bookmarks_module = (
             modules.get("bookmarks") if isinstance(modules.get("bookmarks"), dict) else {}
         )
         bookmarks = bookmarks_module.get("bookmarks", settings.get("bookmarks", []))
-        bookmark_lines: list[str] = []
-        if isinstance(bookmarks, list):
-            for item in bookmarks:
-                if not isinstance(item, dict):
-                    continue
-                title = str(item.get("title") or "").strip()
-                url = str(item.get("url") or "").strip()
-                if title or url:
-                    bookmark_lines.append(f"{title or url} | {url}")
-        self._home_bookmarks_edit.setPlainText("\n".join(bookmark_lines))
+        self._home_bookmarks_editor.set_bookmarks(
+            list(bookmarks) if isinstance(bookmarks, list) else []
+        )
 
         weather_module = modules.get("weather") if isinstance(modules.get("weather"), dict) else {}
         weather = weather_module.get("weather", settings.get("weather", {}))
         weather = weather if isinstance(weather, dict) else {}
+        self._home_weather_saved_payload = dict(weather)
         self._home_weather_city_input.setText(str(weather.get("city") or ""))
         self._home_weather_summary_input.setText(str(weather.get("summary") or ""))
+        self._home_weather_selected_location = self._home_weather_location_payload(
+            {
+                "city": weather.get("city"),
+                "country": weather.get("country"),
+                "admin1": weather.get("admin1"),
+                "latitude": weather.get("latitude"),
+                "longitude": weather.get("longitude"),
+                "location_provider": weather.get("location_provider"),
+            }
+        )
+        blocked = self._home_weather_location_combo.blockSignals(True)
+        self._home_weather_location_combo.clear()
+        if self._home_weather_selected_location is not None:
+            label_parts = [
+                str(self._home_weather_selected_location.get(key) or "").strip()
+                for key in ("city", "admin1", "country")
+            ]
+            label = ", ".join(dict.fromkeys(part for part in label_parts if part))
+            self._home_weather_location_combo.addItem(
+                label,
+                dict(self._home_weather_selected_location),
+            )
+            self._home_weather_location_combo.setEnabled(True)
+            self._home_weather_search_status.setText(f"\u5f53\u524d\u4f4d\u7f6e\uff1a{label}")
+        else:
+            self._home_weather_location_combo.addItem(
+                "\u8bf7\u5148\u641c\u7d22\u5e76\u9009\u62e9\u57ce\u5e02",
+                None,
+            )
+            self._home_weather_location_combo.setEnabled(False)
+            self._home_weather_search_status.setText(
+                "\u641c\u7d22\u540e\u9009\u62e9\u51c6\u786e\u7684\u57ce\u5e02\u3002"
+            )
+        self._home_weather_location_combo.blockSignals(blocked)
+        self._refresh_home_layout_preview()
+
+    def _select_home_settings_section(self, index: int) -> None:
+        if not hasattr(self, "_home_settings_section_stack"):
+            return
+        index = max(
+            0,
+            min(self._home_settings_section_stack.count() - 1, int(index)),
+        )
+        for button_index, button in enumerate(
+            self._home_settings_section_buttons
+        ):
+            blocked = button.blockSignals(True)
+            button.setChecked(button_index == index)
+            button.blockSignals(blocked)
+        self._home_settings_section_stack.setCurrentIndex(index)
+        self._home_settings_section_stack.updateGeometry()
+
+    def _refresh_home_layout_preview(self, *_args: object) -> None:
+        if not hasattr(self, "_home_layout_preview"):
+            return
+        settings = self._home_settings_from_config(self._config)
+        specs = self._home_layout_specs()
+        existing_layout = normalize_home_module_layout(
+            list(self._home_module_order),
+            specs,
+            settings,
+        )
+        if self._home_layout_reset_requested:
+            module_layout = build_recommended_home_layout(
+                list(self._home_module_order),
+                specs,
+            )
+        else:
+            module_layout = {
+                module_id: dict(
+                    existing_layout.get(
+                        module_id,
+                        {"x": 0, "y": 0, "w": 2, "h": 1},
+                    )
+                )
+                for module_id in self._home_module_order
+            }
+        visible_modules: list[str] = []
+        for module_id in self._home_module_order:
+            controls = self._home_module_controls.get(module_id)
+            if controls is None:
+                continue
+            toggle, width_spin, height_spin, _up_button, _down_button = controls
+            if toggle.isChecked():
+                visible_modules.append(module_id)
+            value = module_layout.setdefault(
+                module_id,
+                {"x": 0, "y": 0, "w": 2, "h": 1},
+            )
+            value["w"] = width_spin.value()
+            value["h"] = height_spin.value()
+        normalized = normalize_home_module_layout(
+            list(self._home_module_order),
+            specs,
+            {"module_layout": module_layout},
+        )
+        self._home_layout_preview.set_state(
+            normalized,
+            visible_modules,
+            self._home_module_display_names,
+        )
 
     def _move_home_settings_module(self, module_id: str, delta: int) -> None:
         if module_id not in self._home_module_order:
@@ -1792,6 +2678,8 @@ class SettingsWindow(QWidget):
         self._home_module_order.pop(index)
         self._home_module_order.insert(target, module_id)
         self._sync_home_order_buttons()
+        self._refresh_home_layout_preview()
+        self._mark_dirty()
 
     def _sync_home_order_buttons(self) -> None:
         for module_id, controls in self._home_module_controls.items():
@@ -1815,19 +2703,37 @@ class SettingsWindow(QWidget):
             height_spin.setValue(default_height)
         self._home_layout_reset_requested = True
         self._sync_home_order_buttons()
+        self._refresh_home_layout_preview()
+        self._mark_dirty()
 
     def _build_widgets_page(self) -> QWidget:
         page = QWidget(self)
+        page.setObjectName("WidgetSettingsPageContent")
         layout = QVBoxLayout(page)
-        layout.addWidget(QLabel("功能面板", page))
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        layout.addWidget(
+            SettingsPageHeader(
+                "功能面板",
+                "将首页能力作为独立面板添加到桌面。",
+                page,
+            )
+        )
         registry = BuiltinWidgetRegistry()
+        cards_host = QWidget(page)
+        cards_host.setObjectName("WidgetCatalog")
+        cards_flow = FlowLayout(cards_host, spacing=10)
         for definition in registry.available_standalone_widgets():
-            card = self._build_widget_definition_card(definition, page)
+            card = self._build_widget_definition_card(definition, cards_host)
             if definition.id == "clock":
                 self._clock_widget_card = card
-            layout.addWidget(card, alignment=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            cards_flow.addWidget(card)
+        layout.addWidget(cards_host)
         layout.addStretch(1)
-        return page
+        return self._scrollable_settings_page(
+            page,
+            object_name="WidgetSettingsPageScroll",
+        )
 
     def _build_widget_definition_card(
         self,
@@ -1836,14 +2742,21 @@ class SettingsWindow(QWidget):
     ) -> QFrame:
         visual = definition.visual
         card = QFrame(parent)
-        card.setFixedSize(320, 190)
-        card.setFrameShape(QFrame.Shape.StyledPanel)
+        card.setObjectName("WidgetDefinitionCard")
+        card.setMinimumSize(280, 172)
+        card.setMaximumSize(360, 172)
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        card.setFrameShape(QFrame.Shape.NoFrame)
         card.setStyleSheet(
-            "QFrame { "
-            f"background: {visual.card_background}; border: 1px solid {visual.accent_color}; "
-            "border-radius: 12px; }"
-            "QLabel { color: #ffffff; background: transparent; }"
-            f"QPushButton {{ background: {visual.accent_color}; color: #111111; border-radius: 8px; font-weight: 700; }}"
+            "QFrame#WidgetDefinitionCard { "
+            f"background: {visual.card_background}; border: 1px solid rgba(255, 255, 255, 30); "
+            "border-radius: 8px; }"
+            "QFrame#WidgetDefinitionCard:hover { "
+            f"border-color: {visual.accent_color}; }}"
+            "QFrame#WidgetDefinitionCard QLabel { color: #ffffff; background: transparent; }"
+            "QFrame#WidgetDefinitionCard QPushButton { "
+            f"background: {visual.accent_color}; color: #111111; "
+            "border-radius: 7px; font-weight: 700; }"
         )
         card_layout = QVBoxLayout(card)
         header = QHBoxLayout()
@@ -1862,11 +2775,11 @@ class SettingsWindow(QWidget):
         card_layout.addLayout(header)
         preview = QLabel(f"{definition.preview_title}\n{definition.preview_body}", card)
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview.setFixedHeight(108)
+        preview.setFixedHeight(92)
         preview.setStyleSheet(
             f"font-size: 24px; font-weight: 700; color: {visual.foreground}; "
             f"background: {visual.background}; "
-            "border-radius: 12px; padding: 12px;"
+            "border-radius: 7px; padding: 12px;"
         )
         if definition.id == "clock":
             self._clock_widget_preview = preview
@@ -1876,7 +2789,15 @@ class SettingsWindow(QWidget):
     def _build_diagnostics_page(self) -> QWidget:
         page = QWidget(self)
         layout = QVBoxLayout(page)
-        layout.addWidget(QLabel("诊断与恢复", page))
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        layout.addWidget(
+            SettingsPageHeader(
+                "诊断与恢复",
+                "检查桌面接管与运行状态，仅在需要时展开高级信息。",
+                page,
+            )
+        )
         self._diagnostics_summary = QPlainTextEdit(page)
         self._diagnostics_summary.setReadOnly(True)
         self._diagnostics_summary.setPlaceholderText("点击刷新诊断状态。")
@@ -1930,13 +2851,24 @@ class SettingsWindow(QWidget):
             self._diagnostics_advanced_content.setVisible
         )
         layout.addWidget(self._diagnostics_advanced_group, stretch=3)
-        return page
+        return self._scrollable_settings_page(
+            page,
+            object_name="DiagnosticsSettingsPageScroll",
+        )
 
     def _build_other_page(self) -> QWidget:
         page = QWidget(self)
         self._other_page = page
         layout = QVBoxLayout(page)
-        layout.addWidget(QLabel("其他", page))
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        layout.addWidget(
+            SettingsPageHeader(
+                "其他",
+                "管理系统位置、启动行为、更新与恢复工具。",
+                page,
+            )
+        )
 
         system_group = QGroupBox("系统位置", page)
         system_form = QFormLayout(system_group)
@@ -2046,7 +2978,10 @@ class SettingsWindow(QWidget):
         layout.addWidget(recovery_group)
         layout.addStretch(1)
         self._update_takeover_status_label()
-        return page
+        return self._scrollable_settings_page(
+            page,
+            object_name="OtherSettingsPageScroll",
+        )
 
     def set_update_state(
         self,
@@ -2075,57 +3010,129 @@ class SettingsWindow(QWidget):
 
     def set_history_snapshots(self, snapshots: list[object]) -> None:
         self._history_snapshots = list(snapshots)
-        self._rebuild_history_grid(self._history_snapshots)
+        self._rebuild_history_list(self._history_snapshots)
+        self._reflow_history_grid_if_needed()
 
-    def _rebuild_history_grid(self, snapshots: list[object]) -> None:
-        while self._history_grid_layout.count():
-            item = self._history_grid_layout.takeAt(0)
+    def _rebuild_history_list(self, snapshots: list[object]) -> None:
+        while self._history_list_layout.count() > 1:
+            item = self._history_list_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.setParent(None)
                 widget.deleteLater()
         self._history_cards = []
-        self._history_grid_columns = self._history_columns_for_width(self.width())
-        for index, snapshot in enumerate(snapshots):
+        if not snapshots:
+            empty_label = QLabel(
+                "暂无布局历史\n调整面板后保存，历史记录会显示在这里。",
+                self._history_list_host,
+            )
+            empty_label.setObjectName("HistoryEmptyState")
+            empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty_label.setWordWrap(True)
+            self._history_list_layout.insertWidget(0, empty_label, stretch=1)
+            self._history_detail.clear_snapshot()
+        for snapshot in snapshots:
             config = getattr(snapshot, "configuration", None)
             preview_tab_names = (
                 shared_layout_preview_tab_names(config)
                 if isinstance(config, Configuration)
                 else []
             )
-            icon = self._layout_preview_icon(snapshot)
-            card = HistoryCardWidget(
+            card = HistoryListRow(
                 snapshot,
-                icon,
+                self._layout_preview_icon(snapshot, self._history_card_preview_size),
                 self._history_card_preview_size,
                 preview_tab_names,
-                self._history_grid_host,
+                _history_reason_label(str(getattr(snapshot, "reason", ""))),
+                self._history_list_host,
             )
-            card.restore_button.clicked.connect(
-                lambda _checked=False, value=card.snapshot_id: self.history_restore_requested.emit(value)
+            card.selected.connect(self._select_history_snapshot)
+            card.restore_requested.connect(self._request_history_restore)
+            self._history_list_layout.insertWidget(
+                self._history_list_layout.count() - 1,
+                card,
             )
-            row = index // self._history_grid_columns
-            column = index % self._history_grid_columns
-            self._history_grid_layout.addWidget(card, row, column)
             self._history_cards.append(card)
+        if snapshots:
+            self._select_history_snapshot(snapshots[0])
 
     def _reflow_history_grid_if_needed(self) -> None:
-        if not hasattr(self, "_history_grid_layout") or not self._history_snapshots:
+        if not hasattr(self, "_history_content_layout"):
             return
-        columns = self._history_columns_for_width(self.width())
-        if columns == self._history_grid_columns:
+        available = min(SETTINGS_CONTENT_MAX_WIDTH, max(0, self.width() - 220))
+        direction = (
+            QBoxLayout.Direction.LeftToRight
+            if available >= SETTINGS_COMPACT_BREAKPOINT
+            else QBoxLayout.Direction.TopToBottom
+        )
+        self._history_content_layout.setDirection(direction)
+        if direction == QBoxLayout.Direction.LeftToRight:
+            self._history_scroll.setMinimumWidth(500)
+            self._history_detail.setMinimumWidth(360)
+            self._history_detail.setMaximumHeight(16777215)
+        else:
+            self._history_scroll.setMinimumWidth(0)
+            self._history_detail.setMinimumWidth(0)
+            self._history_detail.setMaximumHeight(360)
+
+    def history_layout_direction(self) -> str:
+        if not hasattr(self, "_history_content_layout"):
+            return "vertical"
+        return (
+            "horizontal"
+            if self._history_content_layout.direction() == QBoxLayout.Direction.LeftToRight
+            else "vertical"
+        )
+
+    def _select_history_snapshot(self, snapshot: object) -> None:
+        snapshot_id = str(getattr(snapshot, "id", ""))
+        for card in self._history_cards:
+            card.set_selected(card.snapshot_id == snapshot_id)
+        config = getattr(snapshot, "configuration", None)
+        preview_tab_names = (
+            shared_layout_preview_tab_names(config)
+            if isinstance(config, Configuration)
+            else []
+        )
+        self._history_detail.set_snapshot(
+            snapshot,
+            self._layout_preview_icon(snapshot, self._history_detail_preview_size),
+            self._history_detail_preview_size,
+            _history_reason_label(str(getattr(snapshot, "reason", ""))),
+            preview_tab_names,
+        )
+
+    def _request_history_restore(self, snapshot_id: str) -> None:
+        snapshot = next(
+            (
+                item
+                for item in self._history_snapshots
+                if str(getattr(item, "id", "")) == snapshot_id
+            ),
+            None,
+        )
+        if snapshot is None:
             return
-        self._rebuild_history_grid(self._history_snapshots)
+        if self._history_restore_confirmation is not None:
+            confirmed = bool(self._history_restore_confirmation(snapshot))
+        elif self.isVisible():
+            confirmed = (
+                QMessageBox.question(
+                    self,
+                    "恢复面板布局",
+                    "恢复后将覆盖当前面板与标签布局，桌面文件不会被修改。是否继续？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                == QMessageBox.StandardButton.Yes
+            )
+        else:
+            confirmed = True
+        if confirmed:
+            self.history_restore_requested.emit(snapshot_id)
 
-    def _history_columns_for_width(self, width: int) -> int:
-        if width >= 1560:
-            return 3
-        if width >= 980:
-            return 2
-        return 1
-
-    def _layout_preview_icon(self, snapshot: object) -> QIcon:
-        size = getattr(self, "_history_card_preview_size", QSize(280, 158))
+    def _layout_preview_icon(self, snapshot: object, size: QSize | None = None) -> QIcon:
+        size = size or getattr(self, "_history_card_preview_size", QSize(160, 90))
         pixmap = QPixmap(size)
         pixmap.fill(QColor("#191919"))
         painter = QPainter(pixmap)
@@ -2186,6 +3193,16 @@ class SettingsWindow(QWidget):
         )
 
     def _format_diagnostics_details(self, snapshot: object) -> str:
+        display_lines = []
+        for entry in list(getattr(snapshot, "display_topology", []) or []):
+            if not isinstance(entry, dict):
+                continue
+            geometry = entry.get("geometry", [])
+            geometry_text = ",".join(str(value) for value in geometry)
+            display_lines.append(
+                f"显示器 {entry.get('screen_id', '')}：{geometry_text} @ "
+                f"{entry.get('logical_dpi', '')} DPI"
+            )
         return "\n".join(
             [
                 f"桌面路径：{getattr(snapshot, 'desktop_path', '')}",
@@ -2194,6 +3211,8 @@ class SettingsWindow(QWidget):
                 f"程序路径：{getattr(snapshot, 'executable_path', '')}",
                 f"面板窗口数：{getattr(snapshot, 'panel_window_count', 0)}",
                 f"当前屏幕：{getattr(snapshot, 'primary_screen_id', '')}",
+                f"屏幕拓扑版本：{getattr(snapshot, 'topology_revision', 0)}",
+                *display_lines,
                 f"进程 ID：{getattr(snapshot, 'process_id', '')}",
             ]
         )
@@ -2201,7 +3220,14 @@ class SettingsWindow(QWidget):
     def _update_takeover_status_label(self) -> None:
         if not hasattr(self, "_takeover_status_label"):
             return
-        if self._config.desktop.explorer_icons_hidden:
+        requested = (
+            self._takeover_checkbox.isChecked()
+            if hasattr(self, "_takeover_checkbox")
+            else self._config.desktop.takeover_enabled
+        )
+        if requested != self._config.desktop.takeover_enabled:
+            text = "应用后启用桌面接管" if requested else "应用后关闭桌面接管"
+        elif self._config.desktop.explorer_icons_hidden:
             text = "Explorer 图标已隐藏"
         elif self._config.desktop.takeover_enabled:
             text = "桌面接管已启用"
@@ -2392,20 +3418,41 @@ class SettingsWindow(QWidget):
         if selected:
             self._desktop_path_edit.setText(selected)
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
+        try:
+            self._home_schedule_editor.entries()
+        except ValueError as exc:
+            message = str(exc)
+            self._set_error_state(message)
+            self.validation_failed.emit(message)
+            return False
+        if not self._home_weather_selection_is_valid():
+            message = "\u8bf7\u5148\u641c\u7d22\u5e76\u9009\u62e9\u51c6\u786e\u7684\u57ce\u5e02\u3002"
+            self._home_weather_search_status.setText(message)
+            self._set_error_state(message)
+            self.validation_failed.emit(message)
+            return False
         candidate = Configuration.from_dict(self._config.to_dict())
         self._apply_editor_values_to_configuration(candidate)
         try:
             validate_configuration(candidate)
         except InvalidConfiguration as exc:
-            self.validation_failed.emit(str(exc))
-            return
+            message = str(exc)
+            self._set_error_state(message)
+            self.validation_failed.emit(message)
+            return False
         if self._requires_takeover_confirmation(candidate) and not self._confirm_takeover_enable():
             candidate.desktop.takeover_enabled = False
-            self._takeover_checkbox.setChecked(False)
+            self._set_takeover_checkbox_silently(False)
         self._copy_configuration_state(candidate, self._config)
+        if self._ui_preferences.group_accent_color != self._pending_group_accent_color:
+            self._ui_preferences.group_accent_color = self._pending_group_accent_color
+            self.ui_preferences_changed.emit()
         self.config_saved.emit()
-        self.hide()
+        self._capture_settings_baseline()
+        self._set_clean_state("已应用")
+        self._update_takeover_status_label()
+        return True
 
     def _set_takeover_checkbox_silently(self, checked: bool) -> None:
         previous = self._suppress_takeover_signal
@@ -2418,13 +3465,7 @@ class SettingsWindow(QWidget):
     def _on_takeover_toggled(self, checked: bool) -> None:
         if self._suppress_takeover_signal:
             return
-        if checked and not self._config.desktop.takeover_enabled:
-            if not self._confirm_takeover_enable():
-                self._set_takeover_checkbox_silently(False)
-                return
-        self._config.desktop.takeover_enabled = bool(checked)
         self._update_takeover_status_label()
-        self.takeover_live_changed.emit(bool(checked))
 
     def _requires_takeover_confirmation(self, candidate: Configuration) -> bool:
         return (
@@ -2469,7 +3510,7 @@ class SettingsWindow(QWidget):
             settings,
         )
         if self._home_layout_reset_requested:
-            module_layout = build_default_module_layout(
+            module_layout = build_recommended_home_layout(
                 list(self._home_module_order),
                 specs,
             )
@@ -2498,37 +3539,24 @@ class SettingsWindow(QWidget):
         settings.pop("module_positions", None)
         if self._home_layout_reset_requested:
             settings["layout_locked"] = True
+            settings["layout_preset_version"] = HOME_LAYOUT_PRESET_VERSION
             self._home_layout_reset_requested = False
         settings.setdefault("layout_locked", True)
-        settings.setdefault("reduced_motion", False)
+        settings["reduced_motion"] = self._home_reduced_motion.isChecked()
+        selected_usage_days = self._home_program_usage_window_combo.currentData()
+        settings["program_usage_window_days"] = (
+            30 if selected_usage_days == 30 else 7
+        )
 
         module_settings = settings.get("module_settings")
         modules = dict(module_settings) if isinstance(module_settings, dict) else {}
 
-        reminder_date = date.today().isoformat()
-        reminders = [
-            {"date": reminder_date, "text": line.strip()}
-            for line in self._home_reminders_edit.toPlainText().splitlines()
-            if line.strip()
-        ]
+        reminders = self._home_schedule_editor.entries()[:20]
         schedule_settings = dict(modules.get("schedule")) if isinstance(modules.get("schedule"), dict) else {}
-        schedule_settings["reminders"] = reminders[:20]
+        schedule_settings["reminders"] = reminders
         modules["schedule"] = schedule_settings
-        settings["reminders"] = reminders[:20]
-
-        bookmarks: list[dict[str, str]] = []
-        for line in self._home_bookmarks_edit.toPlainText().splitlines():
-            value = line.strip()
-            if not value:
-                continue
-            if "|" in value:
-                title, url = [part.strip() for part in value.split("|", 1)]
-            else:
-                title = value
-                url = value
-            if not url:
-                continue
-            bookmarks.append({"title": title or url, "url": url})
+        settings["reminders"] = reminders
+        bookmarks = self._home_bookmarks_editor.bookmarks()
         bookmarks_settings = (
             dict(modules.get("bookmarks")) if isinstance(modules.get("bookmarks"), dict) else {}
         )
@@ -2536,9 +3564,36 @@ class SettingsWindow(QWidget):
         modules["bookmarks"] = bookmarks_settings
         settings["bookmarks"] = bookmarks[:50]
 
-        city = self._home_weather_city_input.text().strip()
-        summary = self._home_weather_summary_input.text().strip()
-        weather_payload = {"city": city, "summary": summary} if city or summary else {}
+        city = " ".join(self._home_weather_city_input.text().split())
+        selected_location = self._home_weather_selected_location
+        saved_weather = dict(self._home_weather_saved_payload)
+        if not city:
+            weather_payload: dict[str, object] = {}
+        elif isinstance(selected_location, dict):
+            same_location = (
+                str(saved_weather.get("city") or "").casefold() == city.casefold()
+                and saved_weather.get("latitude") == selected_location.get("latitude")
+                and saved_weather.get("longitude") == selected_location.get("longitude")
+            )
+            weather_payload = dict(saved_weather) if same_location else {}
+            weather_payload.update(selected_location)
+            weather_payload["city"] = city
+            weather_payload.pop("error", None)
+            if not same_location:
+                for stale_key in (
+                    "summary",
+                    "provider",
+                    "fetched_at",
+                    "temperature_c",
+                    "condition",
+                ):
+                    weather_payload.pop(stale_key, None)
+        else:
+            weather_payload = (
+                dict(saved_weather)
+                if str(saved_weather.get("city") or "").casefold() == city.casefold()
+                else {"city": city}
+            )
         weather_settings = dict(modules.get("weather")) if isinstance(modules.get("weather"), dict) else {}
         weather_settings["weather"] = weather_payload
         modules["weather"] = weather_settings
@@ -2625,7 +3680,7 @@ class SettingsWindow(QWidget):
             border = "#ffffff" if checked else "#666666"
             button.setStyleSheet(
                 f"QPushButton {{ background: {color}; border: 2px solid {border}; "
-                "border-radius: 6px; }}"
+                "border-radius: 6px; }"
             )
 
     def _choose_custom_color(self) -> None:
@@ -2634,25 +3689,25 @@ class SettingsWindow(QWidget):
             self._select_color(color.name().upper())
 
     def _select_group_accent_color(self, color: str) -> None:
-        self._ui_preferences.group_accent_color = color.upper()
+        self._pending_group_accent_color = color.upper()
         self._sync_group_accent_swatch_states()
-        self.ui_preferences_changed.emit()
+        self._mark_dirty()
 
     def _sync_group_accent_swatch_states(self) -> None:
         if not hasattr(self, "_group_accent_swatch_buttons"):
             return
-        selected = self._ui_preferences.group_accent_color.upper()
+        selected = self._pending_group_accent_color.upper()
         for color, button in self._group_accent_swatch_buttons.items():
             checked = color.upper() == selected
             button.setChecked(checked)
             border = "#ffffff" if checked else "#666666"
             button.setStyleSheet(
                 f"QPushButton {{ background: {color}; border: 2px solid {border}; "
-                "border-radius: 6px; }}"
+                "border-radius: 6px; }"
             )
 
     def _choose_group_accent_color(self) -> None:
-        current = self._ui_preferences.group_accent_color
+        current = self._pending_group_accent_color
         color = QColorDialog.getColor(QColor(current), self, "选择分组主色调")
         if color.isValid():
             self._select_group_accent_color(color.name().upper())
@@ -2690,7 +3745,7 @@ class SettingsWindow(QWidget):
             self.panel_background_color(),
             self.panel_background_opacity(),
         )
-        self._appearance_save_timer.start()
+        self._mark_dirty()
 
     def _emit_appearance_save_requested(self) -> None:
         self.appearance_live_save_requested.emit(self._group_id)

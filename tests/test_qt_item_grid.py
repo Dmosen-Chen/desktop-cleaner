@@ -846,17 +846,17 @@ class ItemGridWidgetTests(unittest.TestCase):
             QTest.mouseClick(item_button_for_path(widget, first), Qt.MouseButton.RightButton)
             type(self).app.processEvents()
             self.assertEqual(widget.selected_path(), first.resolve())
-            self.assertIn("rgba(255,255,255,0.18)", item_cell_for_path(widget, first).styleSheet())
+            self.assertIn("rgba(255,255,255,46)", item_cell_for_path(widget, first).styleSheet())
 
             QTest.mouseClick(item_label_for_path(widget, second), Qt.MouseButton.RightButton)
             type(self).app.processEvents()
             self.assertEqual(widget.selected_path(), second.resolve())
-            self.assertIn("rgba(255,255,255,0.18)", item_cell_for_path(widget, second).styleSheet())
+            self.assertIn("rgba(255,255,255,46)", item_cell_for_path(widget, second).styleSheet())
 
             QTest.mouseClick(item_cell_for_path(widget, third), Qt.MouseButton.RightButton)
             type(self).app.processEvents()
             self.assertEqual(widget.selected_path(), third.resolve())
-            self.assertIn("rgba(255,255,255,0.18)", item_cell_for_path(widget, third).styleSheet())
+            self.assertIn("rgba(255,255,255,46)", item_cell_for_path(widget, third).styleSheet())
             self.assertEqual(
                 [path for _owner, path, _pos in recorder.calls],
                 [first.resolve(), second.resolve(), third.resolve()],

@@ -65,12 +65,12 @@ class BuildConfigTests(unittest.TestCase):
         pyinstaller_commands = [
             line.strip()
             for line in script.splitlines()
-            if line.strip().startswith("python -m PyInstaller")
+            if line.strip().startswith("python scripts\\build_pyinstaller.py")
         ]
 
         self.assertEqual(
             pyinstaller_commands,
-            ["python -m PyInstaller --noconfirm --clean DesktopCleaner.spec"],
+            [r"python scripts\build_pyinstaller.py"],
         )
         self.assertNotIn("--hidden-import", script)
         self.assertNotIn("--add-data", script)
@@ -96,6 +96,7 @@ class BuildConfigTests(unittest.TestCase):
                 "win32con",
                 "win32com.shell",
                 "win32com.client",
+                "win32api",
             },
         )
 

@@ -14,8 +14,8 @@ _UNKNOWN_VISUAL = WidgetVisualPreset(
     accent_color="#6b7280",
     background="#2f343b",
     foreground="#eef2f7",
-    secondary_foreground="rgba(255,255,255,0.70)",
-    card_background="rgba(36,40,46,0.90)",
+    secondary_foreground="rgba(255,255,255,179)",
+    card_background="rgba(36,40,46,230)",
 )
 
 
@@ -41,7 +41,7 @@ class UnknownWidgetPlugin:
         widget = QWidget()
         label = QLabel(f"未知功能面板：{self.id}", widget)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setStyleSheet("color: rgba(255,255,255,0.86);")
+        label.setStyleSheet("color: rgba(255,255,255,219);")
         layout = QVBoxLayout(widget)
         layout.addWidget(label)
         return widget

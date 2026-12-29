@@ -14,3 +14,6 @@ dist/
 .claude/
 tempCodeRunnerFile.py
 drag_debug.log
+.tmp/
+*.orig
+*.tmp

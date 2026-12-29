@@ -70,6 +70,14 @@ class DiagnosticsServiceTests(unittest.TestCase):
                 takeover_service=FakeTakeoverService(visible=False),
                 executable_path_provider=lambda: Path("D:/tool/DesktopCleaner.exe"),
                 panel_window_count_provider=lambda: 2,
+                display_topology_provider=lambda: [
+                    {
+                        "screen_id": "primary",
+                        "geometry": [0, 0, 1920, 1080],
+                        "logical_dpi": 144.0,
+                    }
+                ],
+                topology_revision_provider=lambda: 7,
             )
 
             snapshot = service.collect_snapshot()
@@ -84,6 +92,8 @@ class DiagnosticsServiceTests(unittest.TestCase):
             self.assertEqual(snapshot.group_count, 1)
             self.assertEqual(snapshot.tab_count, 6)
             self.assertEqual(snapshot.panel_window_count, 2)
+            self.assertEqual(snapshot.topology_revision, 7)
+            self.assertEqual(snapshot.display_topology[0]["logical_dpi"], 144.0)
             self.assertEqual(snapshot.recent_errors, ["2026 ERROR desktop_cleaner: boom"])
 
     def test_read_recent_logs_limits_lines_and_handles_missing_file(self) -> None:

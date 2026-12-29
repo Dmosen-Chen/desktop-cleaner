@@ -75,15 +75,15 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
     return (
         DashboardModuleDefinition(
             id="recent",
-            display_name="最近使用",
+            display_name="常用程序",
             size="wide",
-            empty_state="打开文件、文件夹或快捷方式后会显示在这里。",
+            empty_state="应用运行后会按近 7 天启动次数显示排名。",
             priority=100,
             preferred_span=2,
             render_mode="wide",
             empty_policy="normal",
             layout_default_w=4,
-            layout_default_h=1,
+            layout_default_h=2,
             layout_max_w=8,
             layout_max_h=3,
             factory=_recent_module,
@@ -97,9 +97,9 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             preferred_span=1,
             render_mode="normal",
             empty_policy="compact",
-            layout_default_w=2,
-            layout_default_h=1,
-            layout_max_w=4,
+            layout_default_w=8,
+            layout_default_h=2,
+            layout_max_w=8,
             layout_max_h=3,
             settings_section="schedule",
             factory=_schedule_module,
@@ -129,7 +129,7 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             preferred_span=1,
             render_mode="normal",
             empty_policy="normal",
-            layout_default_w=3,
+            layout_default_w=4,
             layout_default_h=2,
             layout_max_w=4,
             layout_max_h=3,
@@ -262,15 +262,18 @@ def _recent_module(
     compact: bool,
     render_mode: DashboardModuleRenderMode,
 ) -> QWidget:
-    recent = _list_setting(settings, "recent_items")
     lines: list[str] = []
-    for item in recent:
-        if isinstance(item, dict):
-            name = str(item.get("name") or item.get("path") or "").strip()
-        else:
-            name = str(item).strip()
-        if name:
-            lines.append(name)
+    for item in _list_setting(settings, "program_usage_items"):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("path") or "").strip()
+        path = str(item.get("path") or "").strip()
+        try:
+            launch_count = int(item.get("launch_count") or 0)
+        except (TypeError, ValueError):
+            continue
+        if name and path.casefold().endswith(".exe") and launch_count > 0:
+            lines.append(f"{name} · {launch_count} 次")
     return _module_card(
         definition,
         lines or [definition.empty_state],

@@ -5,18 +5,21 @@ import os
 import time
 import unittest
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, QPoint, Qt, Signal
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
+import desktop_tidy.application as application_module
 from desktop_tidy.application import (
     DesktopCleanerApplication,
     application_store,
@@ -28,10 +31,12 @@ from desktop_tidy.domain.classification import classify_path
 from desktop_tidy.domain.defaults import build_default_configuration
 from desktop_tidy.domain.classification import canonical_key
 from desktop_tidy.domain.models import ItemGroup, ItemRef, ManualOverride, PanelGeometry
+from desktop_tidy.domain.workspace import WorkspaceModel
 from desktop_tidy.persistence.config_store import ConfigurationStore
 from desktop_tidy.persistence.layout_history import LayoutHistoryStore
 from desktop_tidy.services.desktop_index import DesktopIndex
 from desktop_tidy.services.updates import DownloadResult, UpdateInfo
+from desktop_tidy.services.weather import WeatherLocation
 from desktop_tidy.ui.settings_window import SettingsWindow
 from tests.test_qt_item_grid import close_desktop_logger_handlers, send_ctrl_wheel
 from tests.test_qt_panel_group import (
@@ -73,6 +78,10 @@ class FakeTakeoverService:
 
     def detach_panels(self) -> None:
         self.calls.append(("detach", None))
+
+    def reassert_panel_order(self) -> bool:
+        self.calls.append(("reassert-order", None))
+        return True
 
 
 class FakeStartupService:
@@ -122,6 +131,23 @@ class FakeWeatherService:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.calls: list[str] = []
+        self.search_calls: list[tuple[str, int]] = []
+        self.coordinate_calls: list[WeatherLocation] = []
+
+    def search_locations(self, query: str, limit: int = 5):
+        self.search_calls.append((query, limit))
+        if self.fail:
+            raise RuntimeError("location search unavailable")
+        return [
+            WeatherLocation(
+                name=query.title(),
+                country="United Kingdom",
+                admin1="England",
+                latitude=51.5,
+                longitude=-0.12,
+                provider="fake-search",
+            )
+        ]
 
     def fetch_current(self, city: str):
         self.calls.append(city)
@@ -129,10 +155,27 @@ class FakeWeatherService:
             raise RuntimeError("weather unavailable")
         return SimpleNamespace(
             city=city.title(),
-            summary="Cloudy · 18°C",
+            summary="Cloudy \u00b7 18\u00b0C",
             provider="fake",
             temperature_c=18.0,
             condition="Cloudy",
+        )
+
+    def fetch_current_at(self, location: WeatherLocation):
+        self.coordinate_calls.append(location)
+        if self.fail:
+            raise RuntimeError("weather unavailable")
+        return SimpleNamespace(
+            city=location.name,
+            summary="Cloudy \u00b7 18\u00b0C",
+            provider="fake",
+            temperature_c=18.0,
+            condition="Cloudy",
+            country=location.country,
+            admin1=location.admin1,
+            latitude=location.latitude,
+            longitude=location.longitude,
+            location_provider=location.provider,
         )
 
 
@@ -243,7 +286,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertEqual(app.panel.active_tab_id, home.id)
             self.assertFalse(app.panel.item_grid.isVisible())
 
-    def test_opening_item_records_local_recent_without_showing_on_home_dashboard(self) -> None:
+    def test_opening_document_does_not_enter_program_usage_ranking(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
             desktop.mkdir()
@@ -256,13 +299,31 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 app._on_item_activated(target)
 
             opened.assert_called_once_with(target)
-            recent = app.recent_items_store.snapshot(limit=5)
-            self.assertEqual(recent[0]["name"], "paper.pdf")
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["recent_items"], [])
+            self.assertEqual(home.widget_settings["program_usage_items"], [])
 
-    def test_home_dashboard_reads_windows_recent_items_on_startup(self) -> None:
+    def test_opening_item_reasserts_takeover_panel_order(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            target = desktop / "Editor.exe"
+            target.write_bytes(b"exe")
+            takeover = FakeTakeoverService()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                takeover_service=takeover,
+            )
+
+            with patch("desktop_tidy.application.open_item") as opened:
+                app._on_item_activated(target)
+
+            opened.assert_called_once_with(target)
+            self.assertEqual(takeover.calls[-1], ("reassert-order", None))
+
+    def test_home_dashboard_ignores_windows_recent_documents_on_startup(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             desktop = root / "desktop"
@@ -278,22 +339,14 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             )
             store = ConfigurationStore(root / "DesktopCleaner" / "config.json")
 
-            with patch("desktop_tidy.application.default_windows_recent_dir", return_value=recent_dir):
-                app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
+            app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
 
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(
-                home.widget_settings["recent_items"][0],
-                {
-                    "name": "windows-report.docx",
-                    "path": str(target.resolve()),
-                    "kind": "file",
-                    "source": "windows",
-                },
-            )
+            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertNotIn("recent_items", home.widget_settings)
 
-    def test_home_dashboard_refreshes_windows_recent_when_home_tab_is_activated(self) -> None:
+    def test_home_activation_does_not_import_windows_recent_documents(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             desktop = root / "desktop"
@@ -302,8 +355,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             recent_dir.mkdir()
             store = ConfigurationStore(root / "DesktopCleaner" / "config.json")
 
-            with patch("desktop_tidy.application.default_windows_recent_dir", return_value=recent_dir):
-                app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
+            app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
 
             home = app.model.home_tab()
             assert home is not None
@@ -322,10 +374,9 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app.panel.activate_tab(home.id)
             type(self).app.processEvents()
 
-            self.assertEqual(home.widget_settings["recent_items"][0]["name"], "after-start.pdf")
-            self.assertEqual(home.widget_settings["recent_items"][0]["path"], str(target.resolve()))
+            self.assertEqual(home.widget_settings["program_usage_items"], [])
 
-    def test_home_recent_refresh_request_reads_windows_recent(self) -> None:
+    def test_legacy_recent_refresh_request_does_not_import_documents(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             desktop = root / "desktop"
@@ -334,60 +385,43 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             recent_dir.mkdir()
             store = ConfigurationStore(root / "DesktopCleaner" / "config.json")
 
-            with patch("desktop_tidy.application.default_windows_recent_dir", return_value=recent_dir):
-                app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
+            app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
 
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["recent_items"], [])
-
             target = root / "manual-refresh.docx"
             target.write_text("doc", encoding="utf-8")
-            shortcut = recent_dir / "manual-refresh.docx.url"
-            shortcut.write_text(
+            (recent_dir / "manual-refresh.docx.url").write_text(
                 "[InternetShortcut]\nURL=" + target.resolve().as_uri() + "\n",
                 encoding="utf-8",
             )
 
-            with patch("desktop_tidy.application.default_windows_recent_dir", return_value=recent_dir):
-                app._on_widget_recent_refresh_requested()
+            app._sync_home_dashboard_settings()
 
-            self.assertEqual(home.widget_settings["recent_items"][0]["name"], "manual-refresh.docx")
-            self.assertEqual(home.widget_settings["recent_items"][0]["path"], str(target.resolve()))
+            self.assertEqual(home.widget_settings["program_usage_items"], [])
 
-    def test_home_recent_clear_request_removes_local_records_but_keeps_windows_recent(self) -> None:
+    def test_home_program_usage_clear_request_removes_all_launch_counts(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             desktop = root / "desktop"
             desktop.mkdir()
-            recent_dir = root / "Recent"
-            recent_dir.mkdir()
             store = ConfigurationStore(root / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
 
-            with patch("desktop_tidy.application.default_windows_recent_dir", return_value=recent_dir):
-                app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
-
-            local_target = root / "local.pdf"
-            local_target.write_text("pdf", encoding="utf-8")
-            app.recent_items_store.record(local_target)
+            executable = root / "Editor.exe"
+            executable.write_bytes(b"exe")
+            app.program_usage_store.record_launch(executable, "Editor")
             app._sync_home_dashboard_settings()
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["recent_items"], [])
+            self.assertEqual(home.widget_settings["program_usage_items"][0]["name"], "Editor")
 
-            windows_target = root / "windows.docx"
-            windows_target.write_text("doc", encoding="utf-8")
-            shortcut = recent_dir / "windows.docx.url"
-            shortcut.write_text(
-                "[InternetShortcut]\nURL=" + windows_target.resolve().as_uri() + "\n",
-                encoding="utf-8",
-            )
+            home_widget = app.panel._widget_content
+            app._on_program_usage_clear_requested()
 
-            app._on_widget_recent_clear_requested()
-
-            self.assertEqual(app.recent_items_store.snapshot(limit=5), [])
-            self.assertEqual(home.widget_settings["recent_items"][0]["name"], "windows.docx")
-            self.assertEqual(home.widget_settings["recent_items"][0]["source"], "windows")
+            self.assertEqual(app.program_usage_store.ranked_snapshot(), [])
+            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertIs(app.panel._widget_content, home_widget)
 
     def test_home_url_request_opens_browser_without_recent_file_record(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -400,19 +434,21 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 app._on_widget_url_open_requested("https://example.com")
 
             opened.assert_called_once_with("https://example.com")
-            self.assertEqual(app.recent_items_store.snapshot(), [])
+            home = app.model.home_tab()
+            assert home is not None
+            self.assertEqual(home.widget_settings["program_usage_items"], [])
 
     def test_home_widget_settings_change_persists_module_configuration(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
             desktop.mkdir()
-            target = desktop / "paper.pdf"
-            target.write_text("pdf", encoding="utf-8")
+            executable = Path(tmp) / "Editor.exe"
+            executable.write_bytes(b"exe")
             store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
             app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
             home = app.model.home_tab()
             assert home is not None
-            app.recent_items_store.record(target)
+            app.program_usage_store.record_launch(executable, "Editor")
             app._sync_home_dashboard_settings()
 
             app._on_widget_settings_changed(
@@ -428,10 +464,86 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertEqual(home.widget_settings["modules"], ["recent", "calendar"])
             self.assertEqual(home.widget_settings["module_settings"]["calendar"], {"compact": True})
             self.assertTrue(home.widget_settings["reduced_motion"])
-            self.assertEqual(home.widget_settings["recent_items"], [])
+            self.assertEqual(home.widget_settings["program_usage_items"][0]["name"], "Editor")
+            self.assertEqual(
+                home.widget_settings["program_usage_items"][0]["source"],
+                "windows-usage",
+            )
             payload = json.loads(store.path.read_text(encoding="utf-8"))
             saved_home = next(tab for tab in payload["panel_tabs"] if tab["id"] == home.id)
             self.assertEqual(saved_home["widget_settings"]["modules"], ["recent", "calendar"])
+
+    def test_home_widget_settings_change_logs_layout_without_content(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
+            home = app.model.home_tab()
+            assert home is not None
+
+            with self.assertLogs("desktop_cleaner", level="INFO") as captured:
+                app._on_widget_settings_changed(
+                    home.id,
+                    {
+                        "modules": ["recent"],
+                        "module_layout": {
+                            "recent": {"x": 0, "y": 0, "w": 4, "h": 1}
+                        },
+                        "layout_locked": False,
+                        "reminders": [{"text": "private reminder"}],
+                    },
+                )
+
+            output = "\n".join(captured.output)
+            self.assertIn("home settings changed", output)
+            self.assertIn("recent", output)
+            self.assertNotIn("private reminder", output)
+
+    def test_application_start_resets_stale_home_calendar_selection(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            config = build_default_configuration(desktop)
+            home = WorkspaceModel(config).ensure_home_tab()
+            home.widget_settings["selected_date"] = "2026-06-06"
+            home.widget_settings["module_settings"] = {
+                "calendar": {"selected_date": "2026-06-06"}
+            }
+
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(config, store=store)
+            current_home = app.model.home_tab()
+            assert current_home is not None
+            expected = date.today().isoformat()
+
+            self.assertEqual(current_home.widget_settings["selected_date"], expected)
+            self.assertEqual(
+                current_home.widget_settings["module_settings"]["calendar"][
+                    "selected_date"
+                ],
+                expected,
+            )
+
+    def test_home_settings_shortcuts_preserve_drafts_and_select_control(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "settings.json")
+            app = DesktopCleanerApplication(build_default_configuration(desktop), store=store)
+            app._show_settings_section(app.panel.group_id, "weather")
+            window = app._settings_window
+            self.assertEqual(window._home_settings_section_stack.currentIndex(), 2)
+            window._home_weather_city_input.setText("Test city")
+            app._show_settings_section(app.panel.group_id, "schedule")
+            self.assertEqual(window._home_settings_section_stack.currentIndex(), 1)
+            self.assertEqual(window._home_weather_city_input.text(), "Test city")
+            app._show_settings_section(app.panel.group_id, "bookmarks")
+            self.assertIs(window.focusWidget(), window._home_bookmarks_editor.name_edit)
+            app._show_settings_section(app.panel.group_id, "modules")
+            window._home_reduced_motion.setChecked(True)
+            window._write_home_settings_to_configuration(app.model.config)
+            self.assertTrue(app.model.home_tab().widget_settings["reduced_motion"])
 
     def test_standalone_home_module_settings_update_shared_home_data(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -577,6 +689,74 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertEqual(tray.messages, [("日程提醒", "06-07 09:00 standup")])
 
+    def test_structured_home_event_uses_alert_offset_and_stable_id(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            tray = FakeTrayController()
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                tray_controller=tray,
+            )
+            home = app.model.home_tab()
+            assert home is not None
+            home.widget_settings["module_settings"] = {
+                "schedule": {
+                    "reminders": [
+                        {
+                            "id": "event-1",
+                            "kind": "event",
+                            "date": "2026-07-12",
+                            "title": "Project meeting",
+                            "start_time": "10:00",
+                            "end_time": "10:45",
+                            "alert_minutes": 10,
+                            "color": "rose",
+                        }
+                    ]
+                }
+            }
+
+            app._check_due_home_reminders(datetime(2026, 7, 12, 9, 52))
+            app._check_due_home_reminders(datetime(2026, 7, 12, 9, 53))
+
+            self.assertEqual(len(tray.messages), 1)
+            self.assertEqual(tray.messages[0][1], "Project meeting")
+            self.assertEqual(
+                home.widget_settings["notified_reminders"],
+                ["event-1|2026-07-12T09:50"],
+            )
+
+    def test_structured_home_event_is_not_backfilled_after_grace_window(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            tray = FakeTrayController()
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                tray_controller=tray,
+            )
+            home = app.model.home_tab()
+            assert home is not None
+            home.widget_settings["reminders"] = [
+                {
+                    "id": "event-1",
+                    "kind": "event",
+                    "date": "2026-07-12",
+                    "title": "Project meeting",
+                    "start_time": "10:00",
+                    "alert_minutes": 10,
+                }
+            ]
+
+            app._check_due_home_reminders(datetime(2026, 7, 12, 9, 56))
+
+            self.assertEqual(tray.messages, [])
+            self.assertNotIn("notified_reminders", home.widget_settings)
     def test_update_check_and_download_are_exposed_through_settings(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
@@ -639,7 +819,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertTrue(config.desktop.takeover_enabled)
             self.assertEqual(
                 [name for name, _value in takeover.calls],
-                ["restore", "detach", "attach", "hide"],
+                ["restore", "detach", "attach", "hide", "reassert-order"],
             )
             self.assertTrue(marker.exists())
             payload = json.loads(store.path.read_text(encoding="utf-8"))
@@ -675,13 +855,146 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app.show()
             type(self).app.processEvents()
 
-            self.assertEqual([name for name, _value in takeover.calls], ["attach", "hide"])
+            self.assertEqual(
+                [name for name, _value in takeover.calls],
+                ["attach", "hide", "reassert-order"],
+            )
             self.assertTrue(config.desktop.takeover_enabled)
             self.assertTrue(config.desktop.restore_required)
             self.assertTrue(config.desktop.explorer_icons_hidden)
             payload = json.loads(store.path.read_text(encoding="utf-8"))
             self.assertTrue(payload["desktop"]["restore_required"])
             self.assertTrue(payload["desktop"]["explorer_icons_hidden"])
+
+    def test_geometry_watchdog_restores_runtime_drift_without_mutating_model(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+            )
+            app.show()
+            type(self).app.processEvents()
+            panel = app.panel
+            expected = panel.frameGeometry()
+            saved_geometry = deepcopy(app.model.config.panel_groups[0].geometry)
+
+            panel.move(expected.x() + 240, expected.y())
+            type(self).app.processEvents()
+            self.assertNotEqual(panel.frameGeometry(), expected)
+
+            restored = app._restore_drifted_panel_geometries(reason="watchdog")
+            type(self).app.processEvents()
+
+            self.assertEqual(restored, 1)
+            self.assertEqual(panel.frameGeometry(), expected)
+            self.assertEqual(app.model.config.panel_groups[0].geometry, saved_geometry)
+
+    def test_geometry_watchdog_timer_repairs_runtime_drift(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+            )
+            app.show()
+            type(self).app.processEvents()
+            panel = app.panel
+            expected = panel.frameGeometry()
+
+            panel.move(expected.x() + 240, expected.y())
+            type(self).app.processEvents()
+            app._panel_geometry_watchdog.timeout.emit()
+            type(self).app.processEvents()
+
+            self.assertEqual(panel.frameGeometry(), expected)
+
+    def test_geometry_watchdog_keeps_last_confirmed_screen_work_area(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+            )
+            app.show()
+            type(self).app.processEvents()
+            panel = app.panel
+            expected = panel.frameGeometry()
+            confirmed_screen = panel._screen_geometry()
+            from PySide6.QtCore import QRect
+
+            transient_screen = QRect(confirmed_screen)
+            transient_screen.setHeight(confirmed_screen.height() + 48)
+
+            with patch.object(
+                application_module,
+                "available_screen_geometries",
+                return_value={"primary": transient_screen},
+            ):
+                app._on_panel_geometry_watchdog_timeout()
+                type(self).app.processEvents()
+
+            self.assertEqual(panel.frameGeometry(), expected)
+            self.assertEqual(panel._screen_geometry(), confirmed_screen)
+
+    def test_display_change_debounce_repairs_runtime_drift(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+            )
+            app.show()
+            type(self).app.processEvents()
+            panel = app.panel
+            expected = panel.frameGeometry()
+
+            panel.move(expected.x() + 240, expected.y())
+            type(self).app.processEvents()
+            app._schedule_display_geometry_restore()
+            self.assertTrue(app._display_geometry_restore_timer.isActive())
+            app._display_geometry_restore_timer.timeout.emit()
+            type(self).app.processEvents()
+
+            self.assertEqual(panel.frameGeometry(), expected)
+
+    def test_global_display_monitor_schedules_geometry_restore(self) -> None:
+        with TemporaryDirectory() as tmp, patch.object(
+            application_module,
+            "_display_geometry_monitor",
+            None,
+        ):
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+            )
+            app.show()
+            type(self).app.processEvents()
+            panel = app.panel
+            expected = panel.frameGeometry()
+            panel.move(expected.x() + 240, expected.y())
+            type(self).app.processEvents()
+
+            monitor = application_module._display_geometry_monitor
+            self.assertIsNotNone(monitor)
+            assert monitor is not None
+            monitor.changed.emit()
+            self.assertTrue(app._display_geometry_restore_timer.isActive())
+            app._display_geometry_restore_timer.timeout.emit()
+            type(self).app.processEvents()
+
+            self.assertEqual(panel.frameGeometry(), expected)
 
     def test_attach_failure_disables_takeover_and_never_hides_explorer_icons(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -739,7 +1052,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertEqual(
                 [name for name, _value in takeover.calls],
-                ["attach", "hide", "restore", "detach"],
+                ["attach", "hide", "reassert-order", "restore", "detach"],
             )
             self.assertFalse(config.desktop.restore_required)
             self.assertFalse(config.desktop.explorer_icons_hidden)
@@ -760,12 +1073,33 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertEqual(
                 [name for name, _value in takeover.calls],
-                ["attach", "hide", "restore", "detach"],
+                ["attach", "hide", "reassert-order", "restore", "detach"],
             )
             self.assertTrue(config.desktop.takeover_enabled)
             self.assertFalse(config.desktop.restore_required)
             self.assertFalse(config.desktop.explorer_icons_hidden)
             self.assertFalse(app._takeover_marker.is_active())
+
+    def test_about_to_quit_stops_all_background_timers(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                takeover_service=FakeTakeoverService(),
+            )
+            app._deferred_save_timer.start(10_000)
+            app._display_geometry_restore_timer.start(10_000)
+            app._panel_geometry_watchdog.start(10_000)
+
+            app._on_about_to_quit()
+
+            self.assertFalse(app._deferred_save_timer.isActive())
+            self.assertFalse(app._reminder_timer.isActive())
+            self.assertFalse(app._display_geometry_restore_timer.isActive())
+            self.assertFalse(app._panel_geometry_watchdog.isActive())
 
     def test_tray_hide_and_show_toggle_panel_visibility_without_quitting(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -902,7 +1236,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertEqual(
                 [name for name, _value in takeover.calls],
-                ["restore", "detach", "attach", "hide"],
+                ["restore", "detach", "attach", "hide", "reassert-order"],
             )
             self.assertTrue(config.desktop.takeover_enabled)
             self.assertTrue(config.desktop.restore_required)
@@ -938,6 +1272,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertFalse(config.desktop.explorer_icons_hidden)
             self.assertTrue(store.path.is_file())
 
+    @pytest.mark.allow_startup_registration
     def test_settings_saved_applies_startup_preference_without_real_registry_access(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
@@ -977,6 +1312,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertEqual(resolved, packaged.resolve())
 
+    @pytest.mark.allow_startup_registration
     def test_show_reapplies_enabled_startup_preference(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
@@ -999,6 +1335,25 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertTrue(enabled)
             self.assertEqual(exe_path.name, "DesktopCleaner.exe")
 
+    def test_smoke_environment_skips_startup_registry_mutation(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            config = build_default_configuration(desktop)
+            config.desktop.startup_enabled = False
+            startup = FakeStartupService()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            app = DesktopCleanerApplication(config, store=store, startup_service=startup)
+
+            with patch.dict(
+                os.environ,
+                {"DESKTOP_TIDY_DISABLE_STARTUP_REGISTRATION": "1"},
+            ):
+                app._apply_startup_preference()
+
+            self.assertEqual(startup.calls, [])
+
+    @pytest.mark.allow_startup_registration
     def test_startup_registration_failure_keeps_user_checkbox_enabled(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
@@ -1774,7 +2129,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 saved_color,
             )
 
-    def test_settings_appearance_live_change_updates_panel_and_saves_debounced(self) -> None:
+    def test_settings_appearance_previews_live_and_persists_only_on_apply(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
             desktop = Path(tmp) / "desktop"
             desktop.mkdir()
@@ -1812,6 +2167,14 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 self.assertAlmostEqual(panel.background_opacity, 0.70)
 
             QTest.qWait(350)
+            payload = json.loads(store.path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                payload["appearance_defaults"]["background_color"],
+                "#000000",
+            )
+
+            settings._save()
+            type(self).app.processEvents()
             payload = json.loads(store.path.read_text(encoding="utf-8"))
             appearances = {
                 panel_group["id"]: panel_group["appearance"]
@@ -2146,12 +2509,32 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertEqual(app.model.config.manual_overrides[0].target_tab_id, "tab-documents")
             self.assertEqual(classify_path(photo, app.model.config), "tab-documents")
             self.assertEqual(classify_path(pending, app.model.config), "tab-images")
+            self.assertIn("已重新归类 1 项", app.panel._organize_status.text())
+            app.panel.organize_button.click()
+            self.assertEqual(app.panel._organize_status.text(), "当前项目已按规则归类")
             self.assertTrue(photo.is_file())
             self.assertEqual(photo.read_text(encoding="utf-8"), "img-bytes")
             self.assertTrue(store.path.is_file())
             payload = json.loads(store.path.read_text(encoding="utf-8"))
             self.assertEqual(len(payload.get("manual_overrides", [])), 1)
             self.assertEqual(store.path.name, "config.json")
+
+    def test_organize_result_counts_duplicate_shortcuts_once_and_excludes_unchanged_other(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            desktop = root / "desktop"
+            desktop.mkdir()
+            paths = [desktop / name for name in ("first.url", "second.url", "sample.unknown")]
+            for path in paths:
+                path.write_text("[InternetShortcut]\nURL=https://example.org/same\n", encoding="utf-8")
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop), store=ConfigurationStore(root / "settings.json"),
+            )
+            app.index = DesktopIndex(desktop)
+            app.model.mark_desktop_items_pending_organize(paths)
+            app._on_organize_requested(app.panel.group_id)
+            self.assertIn("已重新归类 1 项：应用 1 项", app.panel._organize_status.text())
+            self.assertEqual(classify_path(paths[-1], app.model.config), "tab-other")
 
     def test_new_desktop_items_show_in_other_until_one_click_organize(self) -> None:
         from desktop_tidy.application import ensure_application
@@ -2193,7 +2576,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertNotIn(photo.resolve(), app.panel.item_grid.entry_paths())
             self.assertEqual(photo.read_text(encoding="utf-8"), "img-bytes")
 
-    def test_about_to_quit_saves_latest_panel_geometry(self) -> None:
+    def test_about_to_quit_keeps_model_geometry_when_runtime_frame_is_transient(self) -> None:
         from desktop_tidy.application import ensure_application
 
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
@@ -2205,6 +2588,8 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app.show()
             type(self).app.processEvents()
 
+            expected = deepcopy(app.model.config.panel_groups[0].geometry)
+
             app.panel.resize(520, 360)
             app.panel.move(120, 90)
             type(self).app.processEvents()
@@ -2213,10 +2598,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertTrue(store.path.is_file())
             payload = json.loads(store.path.read_text(encoding="utf-8"))
             geometry = payload["panel_groups"][0]["geometry"]
-            self.assertGreater(geometry["rw"], 0.0)
-            self.assertGreater(geometry["rh"], 0.0)
-            self.assertGreaterEqual(geometry["rx"], 0.0)
-            self.assertGreaterEqual(geometry["ry"], 0.0)
+            self.assertEqual(geometry, expected.to_dict())
             self.assertEqual(store.path.name, "config.json")
 
     def test_ctrl_wheel_icon_size_change_persists_to_application_config(self) -> None:
@@ -3069,6 +3451,107 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             saved_nested = saved_home["widget_settings"]["module_settings"]["weather"]["weather"]
             self.assertEqual(saved_nested["provider"], "fake")
 
+    def test_home_weather_search_from_settings_returns_candidates_async(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            weather = FakeWeatherService()
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                weather_service=weather,
+            )
+            home = app.model.home_tab()
+            assert home is not None
+            app._show_settings_window(home.group_id)
+            window = app._settings_window
+            assert window is not None
+            city = window.findChild(QLineEdit, "HomeSettingsWeatherCityInput")
+            button = window.findChild(QPushButton, "HomeSettingsWeatherSearchButton")
+            combo = window.findChild(QComboBox, "HomeSettingsWeatherLocationCombo")
+            assert city is not None
+            assert button is not None
+            assert combo is not None
+
+            city.setText("London")
+            button.click()
+
+            self.assertTrue(self._wait_until(lambda: combo.count() == 2))
+            self.assertEqual(weather.search_calls, [("London", 5)])
+            self.assertEqual(combo.currentIndex(), 0)
+            self.assertIn("United Kingdom", combo.itemText(1))
+
+    def test_home_weather_refresh_uses_saved_coordinates(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            weather = FakeWeatherService()
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                weather_service=weather,
+            )
+            home = app.model.home_tab()
+            assert home is not None
+            location = {
+                "city": "Bristol",
+                "country": "United Kingdom",
+                "admin1": "England",
+                "latitude": 51.45,
+                "longitude": -2.59,
+                "location_provider": "nominatim",
+            }
+            home.widget_settings["weather"] = dict(location)
+            home.widget_settings["module_settings"] = {
+                "weather": {"weather": dict(location)}
+            }
+
+            app._on_widget_weather_refresh_requested("Bristol")
+
+            self.assertTrue(
+                self._wait_until(
+                    lambda: home.widget_settings.get("weather", {}).get("provider") == "fake"
+                )
+            )
+            self.assertEqual(weather.calls, [])
+            self.assertEqual(len(weather.coordinate_calls), 1)
+            self.assertEqual(weather.coordinate_calls[0].provider, "nominatim")
+            self.assertEqual(home.widget_settings["weather"]["country"], "United Kingdom")
+            self.assertEqual(home.widget_settings["weather"]["latitude"], 51.45)
+
+    def test_settings_save_immediately_refreshes_new_weather_location(self) -> None:
+        with TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "desktop"
+            desktop.mkdir()
+            store = ConfigurationStore(Path(tmp) / "DesktopCleaner" / "config.json")
+            weather = FakeWeatherService()
+            app = DesktopCleanerApplication(
+                build_default_configuration(desktop),
+                store=store,
+                weather_service=weather,
+            )
+            home = app.model.home_tab()
+            assert home is not None
+            location = {
+                "city": "Bristol",
+                "country": "United Kingdom",
+                "admin1": "England",
+                "latitude": 51.45,
+                "longitude": -2.59,
+                "location_provider": "open-meteo",
+            }
+            home.widget_settings["weather"] = dict(location)
+            home.widget_settings["module_settings"] = {
+                "weather": {"weather": dict(location)}
+            }
+
+            app._on_settings_saved()
+
+            self.assertTrue(self._wait_until(lambda: len(weather.coordinate_calls) == 1))
+            self.assertEqual(weather.calls, [])
+
     def test_home_weather_auto_refreshes_on_show_when_city_has_no_summary(self) -> None:
         with TemporaryDirectory() as tmp:
             desktop = Path(tmp) / "desktop"
@@ -3196,9 +3679,13 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             assert home is not None
             home.widget_settings["weather"] = {"city": "Paris", "summary": "Sunny · 20°C"}
 
-            app._on_widget_weather_refresh_requested("paris")
-            self.assertTrue(self._wait_until(lambda: weather.calls == ["paris"]))
+            with self.assertLogs("desktop_cleaner", level="INFO") as captured:
+                app._on_widget_weather_refresh_requested("paris")
+                self.assertTrue(self._wait_until(lambda: weather.calls == ["paris"]))
 
+            output = "\n".join(captured.output)
+            self.assertIn("weather refresh failed: error=RuntimeError", output)
+            self.assertNotIn("paris", output.casefold())
             self.assertEqual(weather.calls, ["paris"])
             self.assertEqual(home.widget_settings["weather"]["city"], "Paris")
             self.assertEqual(home.widget_settings["weather"]["summary"], "Sunny · 20°C")

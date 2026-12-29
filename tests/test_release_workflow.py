@@ -123,7 +123,7 @@ def test_build_job_depends_on_tests_and_uses_only_the_spec(
     _assert_windows_python_setup(build_job)
     assert (
         build_step["run"]
-        == "python -m PyInstaller --noconfirm --clean DesktopCleaner.spec"
+        == "python scripts/build_pyinstaller.py"
     )
     assert build_job["steps"].index(
         _step(build_job, "Install build requirements")
@@ -176,6 +176,33 @@ def test_build_metadata_validates_and_publishes_checksum_outputs(
         ">> $env:GITHUB_OUTPUT"
         in script
     )
+
+
+def test_build_smoke_tests_executable_before_metadata_and_upload(
+    workflow: dict[str, Any],
+) -> None:
+    build_job = _job(workflow, "build")
+    build = _step(build_job, "Build executable")
+    dependency_check = _step(build_job, "Validate packaged dependencies")
+    smoke = _step(build_job, "Smoke test executable")
+    metadata = _step(build_job, "Validate release metadata and create checksum")
+    upload = _step(build_job, "Upload Windows artifact")
+
+    assert smoke["run"] == (
+        "python scripts/smoke_exe.py --artifact dist/DesktopCleaner.exe"
+    )
+    assert dependency_check["run"] == (
+        "python scripts/verify_packaged_dependencies.py "
+        "--artifact dist/DesktopCleaner.exe"
+    )
+    assert build_job["steps"].index(build) < build_job["steps"].index(
+        dependency_check
+    )
+    assert build_job["steps"].index(dependency_check) < build_job["steps"].index(
+        smoke
+    )
+    assert build_job["steps"].index(smoke) < build_job["steps"].index(metadata)
+    assert build_job["steps"].index(smoke) < build_job["steps"].index(upload)
 
 
 def test_build_uploads_only_the_executable_and_checksum(

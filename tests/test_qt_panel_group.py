@@ -12,7 +12,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QDragMoveEvent, QMouseEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QToolButton,
+    QWidget,
+)
 
 from desktop_tidy.domain.defaults import build_default_configuration
 from desktop_tidy.domain.models import Configuration, PanelGeometry
@@ -229,7 +238,7 @@ class PanelGroupWidgetTests(unittest.TestCase):
         self.assertEqual(spy.count(), 1)
         self.assertEqual(spy.at(0)[0], "London")
 
-    def test_home_recent_refresh_request_is_forwarded_from_panel(self) -> None:
+    def test_home_runtime_settings_update_does_not_rebuild_panel_widget(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
         model = WorkspaceModel(config)
         home_tab = model.ensure_home_tab()
@@ -238,17 +247,24 @@ class PanelGroupWidgetTests(unittest.TestCase):
             model.config.panel_tabs,
             workspace=model,
         )
-        spy = QSignalSpy(widget.widget_recent_refresh_requested)
 
         widget.resize(1100, 700)
         widget.show()
         widget.activate_tab(home_tab.id)
         type(self).app.processEvents()
-        refresh_button = widget.findChild(QPushButton, "HomeRecentRefreshButton")
-        self.assertIsNotNone(refresh_button)
-        QTest.mouseClick(refresh_button, Qt.MouseButton.LeftButton)
+        home_widget = widget._widget_content
+        settings = dict(home_tab.widget_settings)
+        settings["program_usage_items"] = [
+            {"name": "Editor", "path": r"D:\Apps\Editor.exe", "launch_count": 2}
+        ]
 
-        self.assertEqual(spy.count(), 1)
+        self.assertTrue(widget.update_active_widget_settings(settings))
+        type(self).app.processEvents()
+
+        self.assertIs(widget._widget_content, home_widget)
+        self.assertIsNotNone(
+            widget.findChild(QToolButton, "HomeProgramUsageOpen-0")
+        )
 
     def test_home_empty_state_requests_home_settings_section(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
@@ -267,12 +283,16 @@ class PanelGroupWidgetTests(unittest.TestCase):
         type(self).app.processEvents()
         button = widget.findChild(QPushButton, "HomeBookmarkAddButton")
         self.assertIsNotNone(button)
+        scroll = widget.findChild(QScrollArea, "HomeDashboardScroll")
+        self.assertIsNotNone(scroll)
+        scroll.ensureWidgetVisible(button)
+        type(self).app.processEvents()
 
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
 
         self.assertEqual(spy.count(), 1)
         self.assertEqual(spy.at(0)[0], "group-default")
-        self.assertEqual(spy.at(0)[1], "主标签页设置")
+        self.assertEqual(spy.at(0)[1], "bookmarks")
 
     def test_tab_button_click_switches_active_tab_without_drag(self) -> None:
         """Plain tab click must switch content; drag-detection must not swallow clicks."""
@@ -837,6 +857,42 @@ class PanelGroupWidgetTests(unittest.TestCase):
         self.assertEqual(widget.frameGeometry().width(), 240)
         self.assertEqual(widget.frameGeometry().height(), 240)
 
+    def test_removed_screen_is_remapped_to_nearest_available_screen(self) -> None:
+        widget, model = make_group_widget()
+        group = model.group("group-default")
+        group.screen_id = "removed-left-screen"
+        widget.setGeometry(-900, 80, 420, 300)
+
+        remapped = widget.set_screen_geometries(
+            {
+                "primary": QRect(0, 0, 1200, 900),
+                "screen-1": QRect(1200, 0, 1200, 900),
+            }
+        )
+
+        self.assertTrue(remapped)
+        self.assertEqual(group.screen_id, "primary")
+
+    def test_geometry_restore_waits_for_active_layout_gesture(self) -> None:
+        widget, model = make_group_widget()
+        group = model.group("group-default")
+        group.geometry = PanelGeometry(rx=0.10, ry=0.20, rw=0.30, rh=0.40)
+        widget.set_screen_geometries({"primary": QRect(0, 0, 1000, 800)})
+        widget._apply_geometry_from_model()
+        expected = widget.frameGeometry()
+        widget.move(expected.x() + 200, expected.y())
+        drifted = widget.frameGeometry()
+
+        widget._header_drag_active = True
+        try:
+            self.assertFalse(widget.restore_geometry_from_model_if_drifted())
+            self.assertEqual(widget.frameGeometry(), drifted)
+        finally:
+            widget._header_drag_active = False
+
+        self.assertTrue(widget.restore_geometry_from_model_if_drifted())
+        self.assertEqual(widget.frameGeometry(), expected)
+
     def test_panel_bottom_respects_screen_inset_when_docked(self) -> None:
         from desktop_tidy.ui.panel_group import _PANEL_SCREEN_BOTTOM_INSET
 
@@ -1043,10 +1099,12 @@ class PanelGroupWidgetTests(unittest.TestCase):
 
     def test_resize_handles_change_dimensions_and_persist_geometry(self) -> None:
         widget, model = make_group_widget()
-        widget.resize(320, 260)
+        widget._apply_geometry_from_model()
         widget.show()
         type(self).app.processEvents()
         geometry_before = deepcopy(model.group("group-default").geometry)
+        initial_width = widget.width()
+        initial_height = widget.height()
 
         right_edge = QPoint(widget.width() - 3, widget.height() // 2)
         right_end = right_edge + QPoint(40, 0)
@@ -1054,7 +1112,7 @@ class PanelGroupWidgetTests(unittest.TestCase):
         QTest.mouseMove(widget, pos=right_end)
         QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=right_end)
         type(self).app.processEvents()
-        self.assertGreater(widget.width(), 320)
+        self.assertGreater(widget.width(), initial_width)
         self.assertGreater(model.group("group-default").geometry.rw, geometry_before.rw)
 
         bottom_edge = QPoint(widget.width() // 2, widget.height() - 3)
@@ -1063,7 +1121,7 @@ class PanelGroupWidgetTests(unittest.TestCase):
         QTest.mouseMove(widget, pos=bottom_end)
         QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=bottom_end)
         type(self).app.processEvents()
-        self.assertGreater(widget.height(), 260)
+        self.assertGreater(widget.height(), initial_height)
         self.assertGreater(model.group("group-default").geometry.rh, geometry_before.rh)
 
         corner = QPoint(widget.width() - 3, widget.height() - 3)
@@ -1076,6 +1134,18 @@ class PanelGroupWidgetTests(unittest.TestCase):
         type(self).app.processEvents()
         self.assertGreater(widget.width(), width_before)
         self.assertGreater(widget.height(), height_before)
+
+    def test_programmatic_resize_does_not_persist_transient_display_geometry(self) -> None:
+        widget, model = make_group_widget()
+        group = model.group("group-default")
+        saved_geometry = deepcopy(group.geometry)
+        widget.show()
+        type(self).app.processEvents()
+
+        widget.setGeometry(0, 0, 1652, 1011)
+        type(self).app.processEvents()
+
+        self.assertEqual(group.geometry, saved_geometry)
 
     def test_resize_right_edge_near_screen_edge_snaps_width(self) -> None:
         widget, _model = make_group_widget()
@@ -1154,6 +1224,7 @@ class PanelGroupWidgetTests(unittest.TestCase):
         widget.resize(360, 280)
         widget.show()
         type(self).app.processEvents()
+        widget._persist_geometry_from_widget(update_rh=True)
         geometry_before = deepcopy(model.group("group-default").geometry)
 
         right_edge = QPoint(widget.width() - 14, widget.height() // 2)
@@ -1659,6 +1730,7 @@ class PanelGroupWidgetTests(unittest.TestCase):
                 entry.path.write_text("x", encoding="utf-8")
             widget.item_grid.set_entries(entries)
             type(self).app.processEvents()
+            widget._persist_geometry_from_widget(update_rh=True)
 
             geometry_before = deepcopy(model.group("group-default").geometry)
             width_before = widget.width()
@@ -1767,6 +1839,7 @@ class PanelGroupWidgetTests(unittest.TestCase):
                 entry.path.write_text("x", encoding="utf-8")
             widget.item_grid.set_entries(entries)
             type(self).app.processEvents()
+            widget._persist_geometry_from_widget(update_rh=True)
 
             geometry_before = deepcopy(model.group("group-default").geometry)
             height_before = widget.height()

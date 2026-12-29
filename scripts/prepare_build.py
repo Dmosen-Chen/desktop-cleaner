@@ -7,10 +7,10 @@ desktop icon list hidden.
 
 from __future__ import annotations
 
-import subprocess
 import sys
+import subprocess
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -20,10 +20,54 @@ from desktop_tidy.application import application_store
 from desktop_tidy.persistence.config_store import ConfigurationStore
 from desktop_tidy.services.desktop_takeover import DesktopTakeoverService
 from desktop_tidy.services.logging_setup import configure_logging, get_logger, log_exception
+from scripts.windows_processes import (
+    ProcessQueryError,
+    WindowsProcessManager,
+    stop_processes_until_absent,
+)
 
 
 class BuildGuardError(RuntimeError):
     """Raised when the build guard cannot leave the desktop in a safe state."""
+
+
+def unsafe_build_inputs(paths: Iterable[str]) -> list[str]:
+    unsafe: set[str] = set()
+    for raw_path in paths:
+        normalized = str(raw_path).replace("\\", "/").strip("/")
+        lowered = normalized.casefold()
+        if (
+            lowered == ".tmp"
+            or lowered.startswith(".tmp/")
+            or lowered.endswith(".orig")
+            or lowered.endswith(".tmp")
+        ):
+            unsafe.add(normalized)
+    return sorted(unsafe)
+
+
+def validate_tracked_build_inputs(
+    *,
+    tracked_files: Iterable[str] | None = None,
+) -> None:
+    if tracked_files is None:
+        completed = subprocess.run(
+            ["git", "ls-files"],
+            cwd=PROJECT_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if completed.returncode != 0:
+            raise BuildGuardError("could not inspect tracked build inputs")
+        tracked_files = completed.stdout.splitlines()
+    unsafe = unsafe_build_inputs(tracked_files)
+    if unsafe:
+        raise BuildGuardError(
+            "tracked recovery/temp artifacts must be removed from the build input: "
+            + ", ".join(unsafe)
+        )
 
 
 def _log_exception_if_configured(context: str, exc: BaseException) -> None:
@@ -31,25 +75,17 @@ def _log_exception_if_configured(context: str, exc: BaseException) -> None:
         log_exception(context, exc)
 
 
-def stop_running_desktop_cleaner(runner=subprocess.run) -> None:
-    """Terminate running DesktopCleaner.exe instances after state recovery."""
+def stop_running_desktop_cleaner(*, process_manager=None) -> None:
+    """Terminate all DesktopCleaner parents and late PyInstaller children."""
     if sys.platform != "win32":
         return
-    command = [
-        "powershell",
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        "Get-Process -Name DesktopCleaner -ErrorAction SilentlyContinue | "
-        "Stop-Process -Force",
-    ]
-    result = runner(command, capture_output=True, text=True)
-    if result.returncode != 0:
-        message = (result.stderr or result.stdout or "").strip()
-        if not message:
-            return
-        raise BuildGuardError(f"failed to stop running DesktopCleaner.exe: {message}")
+    manager = process_manager or WindowsProcessManager()
+    try:
+        stop_processes_until_absent(manager, name="DesktopCleaner.exe")
+    except ProcessQueryError as exc:
+        raise BuildGuardError(
+            f"failed to stop running DesktopCleaner.exe: {exc}"
+        ) from exc
 
 
 def run_guard(
@@ -58,6 +94,7 @@ def run_guard(
     takeover: DesktopTakeoverService | None = None,
     stop_processes: Callable[[], None] | None = None,
 ) -> None:
+    validate_tracked_build_inputs()
     config_store = store or application_store()
     takeover_service = takeover or DesktopTakeoverService()
     stopper = stop_processes or stop_running_desktop_cleaner

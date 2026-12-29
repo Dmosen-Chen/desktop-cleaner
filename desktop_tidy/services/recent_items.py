@@ -12,6 +12,8 @@ from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
+from desktop_tidy.services.logging_setup import log_event
+
 ShortcutResolver = Callable[[Path], Path | None]
 
 
@@ -195,7 +197,104 @@ class RecentItemsStore:
         return [payload for _, payload in candidates[:count]]
 
     def dashboard_snapshot(self, *, limit: int | None = None) -> list[dict[str, str]]:
-        return self.windows_recent_snapshot(limit=limit)
+        count = self.limit if limit is None else max(0, int(limit))
+        if count <= 0:
+            return []
+
+        app_candidates: list[tuple[float, dict[str, str]]] = []
+        skipped = 0
+        for entry in self.load():
+            target = Path(entry.path)
+            if not target.exists():
+                skipped += 1
+                continue
+            app_candidates.append(
+                (
+                    self._record_timestamp(entry),
+                    {
+                        "name": entry.name,
+                        "path": str(target.resolve()),
+                        "kind": self._kind_for_path(target),
+                        "source": "app",
+                    },
+                )
+            )
+
+        windows_candidates: list[tuple[float, dict[str, str]]] = []
+        if self.windows_recent_dir is not None and self.windows_recent_dir.is_dir():
+            for shortcut in self.windows_recent_dir.iterdir():
+                if shortcut.suffix.casefold() not in {".lnk", ".url"} or not shortcut.is_file():
+                    continue
+                try:
+                    modified = shortcut.stat().st_mtime
+                except OSError:
+                    skipped += 1
+                    continue
+                try:
+                    target = self.shortcut_resolver(shortcut)
+                except Exception:
+                    target = None
+                if target is None:
+                    skipped += 1
+                    continue
+                resolved = Path(target).resolve()
+                if not resolved.exists():
+                    skipped += 1
+                    continue
+                windows_candidates.append(
+                    (
+                        modified,
+                        {
+                            "name": shortcut.stem or resolved.name,
+                            "path": str(resolved),
+                            "kind": self._kind_for_path(resolved),
+                            "source": "windows",
+                        },
+                    )
+                )
+
+        candidates = sorted(
+            [*app_candidates, *windows_candidates],
+            key=lambda item: item[0],
+            reverse=True,
+        )
+        merged: list[dict[str, str]] = []
+        seen: set[str] = set()
+        duplicate_count = 0
+        for _timestamp, payload in candidates:
+            key = self._canonical_path(payload["path"])
+            if key in seen:
+                duplicate_count += 1
+                continue
+            seen.add(key)
+            merged.append(payload)
+            if len(merged) >= count:
+                break
+
+        log_event(
+            "recent dashboard refreshed: app=%s windows=%s skipped=%s duplicates=%s final=%s",
+            len(app_candidates),
+            len(windows_candidates),
+            skipped,
+            duplicate_count,
+            len(merged),
+        )
+        return merged
+
+    @staticmethod
+    def _canonical_path(path: str) -> str:
+        return os.path.normcase(os.path.normpath(str(Path(path).resolve()))).casefold()
+
+    @staticmethod
+    def _record_timestamp(record: RecentItemRecord) -> float:
+        try:
+            value = record.opened_at.replace("Z", "+00:00")
+            return datetime.fromisoformat(value).timestamp()
+        except (ValueError, OverflowError):
+            try:
+                return Path(record.path).stat().st_mtime
+            except OSError:
+                return 0.0
 
     def _save(self, records: list[RecentItemRecord]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

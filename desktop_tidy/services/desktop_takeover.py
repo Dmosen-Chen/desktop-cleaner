@@ -20,11 +20,14 @@ WM_SPAWN_WORKERW = 0x052C
 SMTO_NORMAL = 0x0000
 SW_HIDE = 0
 SW_SHOW = 5
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
 HWND_TOP = 0
 HWND_BOTTOM = 1
+GW_HWNDPREV = 3
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
@@ -197,6 +200,41 @@ class DesktopTakeoverService:
         self._attached_hwnds = []
         self._attached_original_rects = {}
 
+    def reassert_panel_order(self) -> bool:
+        """Place every attached panel directly above the Explorer desktop host."""
+
+        api = self._api()
+        panel_hwnds = [int(hwnd) for hwnd in self._attached_hwnds if hwnd]
+        if api is None or not panel_hwnds:
+            return False
+        desktop_host = self._desktop_host_window(api)
+        if not desktop_host:
+            return False
+
+        try:
+            panel_set = set(panel_hwnds)
+            anchor = self._window_handle(api.GetWindow(desktop_host, GW_HWNDPREV))
+            while anchor in panel_set:
+                anchor = self._window_handle(api.GetWindow(anchor, GW_HWNDPREV))
+            if not anchor:
+                return False
+            flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+            for panel_hwnd in panel_hwnds:
+                if not api.SetWindowPos(
+                    panel_hwnd,
+                    anchor,
+                    0,
+                    0,
+                    0,
+                    0,
+                    flags,
+                ):
+                    return False
+                anchor = panel_hwnd
+        except AttributeError:
+            return False
+        return True
+
     def _api(self):
         if self._platform != "win32":
             return None
@@ -211,6 +249,8 @@ class DesktopTakeoverService:
         api.FindWindowExW.restype = ctypes.c_void_p
         api.SetParent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         api.SetParent.restype = ctypes.c_void_p
+        api.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        api.GetWindow.restype = ctypes.c_void_p
         api.SetWindowPos.argtypes = [
             ctypes.c_void_p,
             ctypes.c_void_p,
@@ -374,6 +414,33 @@ class DesktopTakeoverService:
         right = min(first[2], second[2])
         bottom = min(first[3], second[3])
         return right > left and bottom > top
+
+    def _desktop_host_window(self, api) -> int:
+        progman = self._window_handle(api.FindWindowW("Progman", None))
+        if progman and self._window_handle(
+            api.FindWindowExW(progman, 0, "SHELLDLL_DefView", None)
+        ):
+            return progman
+
+        found = {"hwnd": 0}
+
+        def callback(hwnd, _lparam):
+            root = self._window_handle(hwnd)
+            view = self._window_handle(
+                api.FindWindowExW(root, 0, "SHELLDLL_DefView", None)
+            )
+            if not view:
+                return True
+            found["hwnd"] = root
+            return False
+
+        enum_proc = _CALLBACK_FACTORY(
+            ctypes.c_bool,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        )(callback)
+        api.EnumWindows(enum_proc, 0)
+        return found["hwnd"] or progman
 
     def _desktop_parent_window(self, api) -> int:
         progman = self._window_handle(api.FindWindowW("Progman", None))

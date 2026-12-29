@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import os
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QAction, QColor, QImage
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QToolButton,
     QWidget,
 )
 
@@ -46,6 +48,13 @@ class WidgetPluginTests(unittest.TestCase):
 
     def _widget_top_in(self, root: QWidget, child: QWidget) -> int:
         return root.mapFromGlobal(child.mapToGlobal(QPoint(0, 0))).y()
+
+    def _wait_until(self, predicate, *, timeout_ms: int = 500) -> bool:
+        for _ in range(max(1, timeout_ms // 10)):
+            if predicate():
+                return True
+            QTest.qWait(10)
+        return bool(predicate())
 
     def _home_grid_positions(
         self, widget: HomeDashboardWidget
@@ -115,11 +124,12 @@ class WidgetPluginTests(unittest.TestCase):
     def test_standalone_home_recent_uses_interactive_renderer(self) -> None:
         plugin = ModularWidgetRegistry().get("home-recent")
         settings = plugin.default_settings()
-        settings["recent_items"] = [
+        settings["program_usage_items"] = [
             {
-                "name": "Report.pdf",
-                "path": "C:/Users/Test/Report.pdf",
-                "source": "windows",
+                "name": "Editor",
+                "path": "C:/Users/Test/Editor.exe",
+                "source": "windows-usage",
+                "launch_count": 3,
             }
         ]
 
@@ -129,13 +139,11 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         self.assertIsInstance(widget, HomeDashboardWidget)
-        refresh = widget.findChild(QPushButton, "HomeRecentRefreshButton")
-        open_button = widget.findChild(QPushButton, "HomeRecentOpen-0")
-        self.assertIsNotNone(refresh)
+        open_button = widget.findChild(QToolButton, "HomeProgramUsageOpen-0")
         self.assertIsNotNone(open_button)
         open_spy = QSignalSpy(widget.item_open_requested)
         QTest.mouseClick(open_button, Qt.MouseButton.LeftButton)
-        self.assertEqual(open_spy.at(0)[0], "C:/Users/Test/Report.pdf")
+        self.assertEqual(open_spy.at(0)[0], "C:/Users/Test/Editor.exe")
 
 
     def test_standalone_home_modules_start_at_panel_origin(self) -> None:
@@ -189,8 +197,13 @@ class WidgetPluginTests(unittest.TestCase):
         plugin = registry.get("home")
         definition = plugin.definition()
         settings = plugin.default_settings()
-        settings["recent_items"] = [
-            {"name": "paper.pdf", "path": r"D:\Desktop\paper.pdf", "kind": "file"}
+        settings["program_usage_items"] = [
+            {
+                "name": "Editor",
+                "path": r"D:\Apps\Editor.exe",
+                "kind": "file",
+                "launch_count": 4,
+            }
         ]
         widget = plugin.create_widget(settings)
 
@@ -201,9 +214,13 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertEqual(widget.objectName(), "HomeDashboardWidgetRoot")
         label_text = "\n".join(label.text() for label in widget.findChildren(QLabel))
         button_text = "\n".join(button.text() for button in widget.findChildren(QPushButton))
-        for expected in ("最近使用", "今日日程", "网络收藏", "月历", "天气"):
+        tool_button_text = "\n".join(
+            button.text() for button in widget.findChildren(QToolButton)
+        )
+        for expected in ("常用程序", "今日日程", "网络收藏", "月历", "天气"):
             self.assertIn(expected, label_text)
-        self.assertIn("paper.pdf", button_text)
+        self.assertIn("Editor", tool_button_text)
+        self.assertIn("4 次", tool_button_text)
         self.assertNotIn("占位", label_text)
         self.assertNotIn("主标签页", label_text)
         self.assertIsNone(widget.findChild(QWidget, "HomeModuleCard-time"))
@@ -225,6 +242,19 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertEqual(definitions[0].size, "wide")
         self.assertEqual(definitions[0].preferred_span, 2)
         self.assertEqual(definitions[0].render_mode, "wide")
+        self.assertEqual(
+            (definitions[0].layout_default_w, definitions[0].layout_default_h),
+            (4, 2),
+        )
+        self.assertEqual(
+            (definitions[1].layout_default_w, definitions[1].layout_default_h),
+            (8, 2),
+        )
+        self.assertEqual(definitions[1].layout_max_w, 8)
+        self.assertEqual(
+            (definitions[3].layout_default_w, definitions[3].layout_default_h),
+            (4, 2),
+        )
         self.assertEqual(definitions[1].empty_policy, "compact")
         self.assertGreater(definitions[0].priority, definitions[-1].priority)
 
@@ -232,8 +262,13 @@ class WidgetPluginTests(unittest.TestCase):
         registry = ModularWidgetRegistry()
         plugin = registry.get("home")
         settings = plugin.default_settings()
-        settings["recent_items"] = [
-            {"name": "paper.pdf", "path": r"D:\Desktop\paper.pdf", "kind": "file"}
+        settings["program_usage_items"] = [
+            {
+                "name": "Editor",
+                "path": r"D:\Apps\Editor.exe",
+                "kind": "file",
+                "launch_count": 4,
+            }
         ]
 
         widgets = [definition.create_widget(settings) for definition in plugin.module_definitions()]
@@ -245,7 +280,7 @@ class WidgetPluginTests(unittest.TestCase):
             for widget in widgets
             for label in widget.findChildren(QLabel)
         )
-        self.assertIn("paper.pdf", labels)
+        self.assertIn("Editor · 4 次", labels)
         self.assertIn("今天没有提醒", labels)
 
     def test_home_module_fallback_factories_read_module_settings(self) -> None:
@@ -322,7 +357,8 @@ class WidgetPluginTests(unittest.TestCase):
         )
 
         labels = "\n".join(label.text() for label in widget.findChildren(QLabel))
-        self.assertIn("09:00 recover config", labels)
+        self.assertIn("09:00", labels)
+        self.assertIn("recover config", labels)
 
     def test_home_dashboard_can_render_registered_custom_module_without_core_branch(self) -> None:
         def factory(settings, definition, compact, render_mode):
@@ -417,7 +453,7 @@ class WidgetPluginTests(unittest.TestCase):
         widget = HomeDashboardWidget(
             {
                 "modules": ["weather"],
-                "module_layout": {"weather": {"x": 0, "y": 5, "w": 2, "h": 1}},
+                "module_layout": {"weather": {"x": 0, "y": 6, "w": 2, "h": 1}},
                 "reduced_motion": True,
             }
         )
@@ -439,12 +475,13 @@ class WidgetPluginTests(unittest.TestCase):
 
         hero = widget.findChild(QWidget, "HomeHeroPanel")
         self.assertIsNotNone(hero)
-        self.assertLessEqual(hero.maximumHeight(), 220)
+        self.assertEqual((hero.minimumHeight(), hero.maximumHeight()), (60, 60))
 
         schedule = widget.findChild(QWidget, "HomeModuleCard-schedule")
         self.assertIsNotNone(schedule)
-        self.assertTrue(schedule.property("compact_empty"))
-        self.assertLessEqual(schedule.maximumHeight(), 132)
+        self.assertFalse(schedule.property("compact_empty"))
+        self.assertEqual(schedule.property("height_units"), 2)
+        self.assertEqual(schedule.maximumHeight(), 276)
 
         grid = widget._module_grid
         positions = {
@@ -455,11 +492,61 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertIsNotNone(weather)
         self.assertTrue(weather.property("compact_empty"))
         self.assertEqual(widget.property("layout_units"), 8)
-        _row, _column, _row_span, recent_span = positions["HomeModuleCard-recent"]
-        self.assertEqual(recent_span, 4)
+        _row, _column, recent_rows, recent_span = positions["HomeModuleCard-recent"]
+        self.assertEqual((recent_span, recent_rows), (4, 2))
+        schedule_position = positions["HomeModuleCard-schedule"]
+        self.assertEqual((schedule_position[3], schedule_position[2]), (8, 2))
         _row, _column, _row_span, weather_span = positions["HomeModuleCard-weather"]
         self.assertEqual(weather_span, 2)
 
+    def test_home_plugin_default_settings_use_v3_schedule_first_layout(self) -> None:
+        plugin = ModularWidgetRegistry().get("home")
+
+        settings = plugin.default_settings()
+
+        self.assertEqual(settings["layout_preset_version"], 3)
+        self.assertEqual(
+            settings["module_layout"]["recent"],
+            {"x": 0, "y": 2, "w": 4, "h": 2},
+        )
+        self.assertEqual(
+            settings["module_layout"]["schedule"],
+            {"x": 0, "y": 0, "w": 8, "h": 2},
+        )
+        self.assertEqual(
+            settings["module_layout"]["calendar"],
+            {"x": 4, "y": 2, "w": 4, "h": 2},
+        )
+
+    def test_home_plugin_preserves_existing_saved_layout_on_upgrade(self) -> None:
+        plugin = ModularWidgetRegistry().get("home")
+        custom_layout = {
+            "recent": {"x": 4, "y": 1, "w": 2, "h": 2},
+            "schedule": {"x": 0, "y": 0, "w": 4, "h": 2},
+            "calendar": {"x": 0, "y": 3, "w": 3, "h": 2},
+        }
+
+        widget = plugin.create_widget(
+            {
+                "modules": ["recent", "schedule", "calendar"],
+                "module_layout": custom_layout,
+                "layout_preset_version": 2,
+                "reduced_motion": True,
+            }
+        )
+
+        self.assertEqual(widget._module_layout, custom_layout)
+
+    def test_home_hero_is_minimal_status_bar_with_chinese_date(self) -> None:
+        widget = HomeDashboardWidget({"reduced_motion": True})
+
+        hero = widget.findChild(QWidget, "HomeHeroPanel")
+        date_label = widget.findChild(QLabel, "HomeHeroDate")
+
+        self.assertIsNotNone(hero)
+        self.assertEqual((hero.minimumHeight(), hero.maximumHeight()), (60, 60))
+        self.assertIsNone(widget.findChild(QLabel, "HomeDashboardTitle"))
+        self.assertRegex(date_label.text(), r"\d+月\d+日 · 周[一二三四五六日]")
     def test_home_dashboard_module_area_stays_within_unit_width_limit(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
         widget.resize(1600, 900)
@@ -509,16 +596,138 @@ class WidgetPluginTests(unittest.TestCase):
 
         calendar_card = widget.findChild(QWidget, "HomeModuleCard-calendar")
         self.assertIsNotNone(calendar_card)
-        self.assertEqual(calendar_card.property("render_mode"), "compact")
+        self.assertEqual(calendar_card.property("presentation"), "strip")
         self.assertEqual(calendar_card.property("height_units"), 1)
         day_buttons = [
             button
             for button in calendar_card.findChildren(QPushButton)
             if button.objectName().startswith("HomeCalendarDay-")
         ]
-        self.assertEqual(day_buttons, [])
-        labels = "\n".join(label.text() for label in calendar_card.findChildren(QLabel))
-        self.assertIn("选中", labels)
+        self.assertEqual(len(day_buttons), 7)
+
+    def test_home_cards_expose_stable_visual_priority_and_presentation(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule", "recent", "calendar"],
+                "module_layout": {
+                    "schedule": {"x": 0, "y": 0, "w": 8, "h": 2},
+                    "recent": {"x": 0, "y": 2, "w": 4, "h": 2},
+                    "calendar": {"x": 4, "y": 2, "w": 4, "h": 2},
+                },
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1500, 900)
+        widget.show()
+        type(self).app.processEvents()
+
+        schedule = widget.findChild(QWidget, "HomeModuleCard-schedule")
+        recent = widget.findChild(QWidget, "HomeModuleCard-recent")
+        calendar_card = widget.findChild(QWidget, "HomeModuleCard-calendar")
+
+        self.assertEqual(schedule.property("visual_priority"), "primary")
+        self.assertEqual(schedule.property("presentation"), "expanded")
+        self.assertEqual(recent.property("visual_priority"), "secondary")
+        self.assertEqual(recent.property("presentation"), "expanded")
+        self.assertEqual(calendar_card.property("visual_priority"), "secondary")
+        self.assertEqual(calendar_card.property("presentation"), "expanded")
+        self.assertIn(
+            'HomeModuleCard[visual_priority="primary"]',
+            widget.styleSheet(),
+        )
+
+        before = {
+            card.objectName(): (
+                QRect(card.geometry()),
+                card.property("visual_priority"),
+                card.property("presentation"),
+            )
+            for card in (schedule, recent, calendar_card)
+        }
+        widget._set_layout_locked(False)
+        type(self).app.processEvents()
+        widget._set_layout_locked(True)
+        type(self).app.processEvents()
+        after = {
+            card.objectName(): (
+                QRect(card.geometry()),
+                card.property("visual_priority"),
+                card.property("presentation"),
+            )
+            for card in (schedule, recent, calendar_card)
+        }
+        self.assertEqual(after, before)
+
+    def test_home_layered_cards_render_visible_background_pixels(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule", "recent"],
+                "module_layout": {
+                    "schedule": {"x": 0, "y": 0, "w": 8, "h": 2},
+                    "recent": {"x": 0, "y": 2, "w": 4, "h": 2},
+                },
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1500, 900)
+        widget.show()
+        type(self).app.processEvents()
+
+        alphas = []
+        for object_name in ("HomeModuleCard-schedule", "HomeModuleCard-recent"):
+            card = widget.findChild(QWidget, object_name)
+            image = QImage(card.size(), QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(QColor(0, 0, 0, 0))
+            card.render(image)
+            sample = image.pixelColor(max(1, card.width() - 24), card.height() // 2)
+            alphas.append(sample.alpha())
+
+        self.assertGreater(alphas[0], 180)
+        self.assertGreater(alphas[1], 160)
+        self.assertGreater(alphas[0], alphas[1])
+
+    def test_home_schedule_expanded_card_highlights_next_event(self) -> None:
+        now = datetime.now()
+        next_event = now + timedelta(hours=1)
+        selected_date = next_event.date().isoformat()
+        start = next_event.strftime("%H:%M")
+        end = (now + timedelta(hours=2)).strftime("%H:%M")
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule"],
+                "selected_date": selected_date,
+                "module_layout": {"schedule": {"x": 0, "y": 0, "w": 8, "h": 2}},
+                "module_settings": {
+                    "schedule": {
+                        "reminders": [
+                            {
+                                "id": "next-event",
+                                "kind": "event",
+                                "date": selected_date,
+                                "title": "完成界面检查",
+                                "start_time": start,
+                                "end_time": end,
+                                "color": "rose",
+                                "alert_minutes": 10,
+                            }
+                        ]
+                    }
+                },
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1500, 900)
+        widget.show()
+        type(self).app.processEvents()
+
+        focus = widget.findChild(QWidget, "HomeScheduleNextFocus")
+        list_host = widget.findChild(QWidget, "HomeScheduleTimeList")
+
+        self.assertIsNotNone(focus)
+        self.assertIsNotNone(list_host)
+        labels = "\n".join(label.text() for label in focus.findChildren(QLabel))
+        self.assertIn("接下来", labels)
+        self.assertIn("完成界面检查", labels)
 
     def test_home_dashboard_uses_quieter_card_radius(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -528,16 +737,63 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertIn("border-radius: 14px", style)
         self.assertNotIn("border-radius: 18px", style)
 
+    def test_home_cards_paint_their_surface_inside_scroll_area(self) -> None:
+        host = QWidget()
+        host.setStyleSheet("background: #ff00ff;")
+        host.resize(1400, 800)
+        widget = HomeDashboardWidget(
+            {"modules": ["recent"], "reduced_motion": True},
+            host,
+        )
+        widget.setGeometry(0, 0, 1284, 800)
+        host.show()
+        widget.show()
+        type(self).app.processEvents()
+
+        image = host.grab().toImage()
+        hero = widget.findChild(QWidget, "HomeHeroPanel")
+        recent = widget.findChild(QWidget, "HomeModuleCard-recent")
+        self.assertIsNotNone(hero)
+        self.assertIsNotNone(recent)
+
+        for card in (hero, recent):
+            sample = card.mapTo(host, card.rect().center())
+            red, green, blue, _alpha = image.pixelColor(sample).getRgb()
+            self.assertLess(max(red, green, blue), 96)
+
     def test_home_recent_empty_state_is_short_and_action_oriented(self) -> None:
-        widget = HomeDashboardWidget({"recent_items": [], "reduced_motion": True})
+        widget = HomeDashboardWidget(
+            {
+                "program_usage_items": [],
+                "program_usage_status": "active",
+                "reduced_motion": True,
+            }
+        )
 
         card = widget.findChild(QWidget, "HomeModuleCard-recent")
         self.assertIsNotNone(card)
         labels = "\n".join(label.text() for label in card.findChildren(QLabel))
 
-        self.assertIsNotNone(widget.findChild(QPushButton, "HomeRecentRefreshButton"))
-        self.assertIn("暂无最近项目。打开文件或刷新后会显示在这里。", labels)
-        self.assertNotIn("当前系统暂时无法读取", labels)
+        self.assertIsNone(widget.findChild(QPushButton, "HomeRecentRefreshButton"))
+        self.assertIn("尚未积累启动记录", labels)
+
+    def test_home_recent_source_text_reflects_seven_day_launch_window(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "program_usage_items": [
+                    {
+                        "name": "Editor",
+                        "path": "C:/Apps/Editor.exe",
+                        "launch_count": 3,
+                    }
+                ],
+                "reduced_motion": True,
+            }
+        )
+        card = widget.findChild(QWidget, "HomeModuleCard-recent")
+        self.assertIsNotNone(card)
+        labels = "\n".join(label.text() for label in card.findChildren(QLabel))
+        self.assertIn("统计：近 7 天启动次数", labels)
 
     def test_home_bookmarks_empty_state_requests_settings_from_card(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -614,8 +870,9 @@ class WidgetPluginTests(unittest.TestCase):
         lock_button = widget.findChild(QPushButton, "HomeLayoutLockButton")
         self.assertIsNotNone(lock_button)
         self.assertTrue(widget.property("layout_locked"))
-        self.assertEqual(lock_button.text(), "锁定")
-        self.assertNotEqual(lock_button.text(), "开锁")
+        self.assertEqual(lock_button.text(), "")
+        self.assertFalse(lock_button.icon().isNull())
+        locked_icon_key = lock_button.icon().cacheKey()
 
         QTest.mouseClick(lock_button, Qt.MouseButton.LeftButton)
         type(self).app.processEvents()
@@ -623,7 +880,35 @@ class WidgetPluginTests(unittest.TestCase):
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         self.assertFalse(latest["layout_locked"])
         self.assertFalse(widget.property("layout_locked"))
-        self.assertEqual(lock_button.text(), "调整中")
+        self.assertEqual(lock_button.text(), "")
+        self.assertFalse(lock_button.icon().isNull())
+        self.assertNotEqual(lock_button.icon().cacheKey(), locked_icon_key)
+
+    def test_home_locking_after_committed_move_preserves_layout(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["weather"],
+                "module_layout": {
+                    "weather": {"x": 0, "y": 0, "w": 2, "h": 1}
+                },
+                "reduced_motion": True,
+            }
+        )
+        settings_spy = QSignalSpy(widget.settings_changed)
+
+        widget._set_layout_locked(False)
+        self.assertTrue(widget._set_module_position("weather", 2, 1))
+        widget._set_layout_locked(True, emit=True)
+
+        self.assertEqual(
+            widget._module_layout["weather"],
+            {"x": 2, "y": 1, "w": 2, "h": 1},
+        )
+        latest = settings_spy.at(settings_spy.count() - 1)[0]
+        self.assertEqual(
+            latest["module_layout"]["weather"],
+            {"x": 2, "y": 1, "w": 2, "h": 1},
+        )
 
     def test_home_hero_weather_uses_structured_status_group(self) -> None:
         widget = HomeDashboardWidget(
@@ -642,6 +927,213 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertIsNotNone(summary)
         self.assertEqual(city.text(), "Bristol")
         self.assertEqual(summary.text(), "等待天气数据")
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+        city_center = city.mapTo(status, city.rect().center()).y()
+        summary_center = summary.mapTo(status, summary.rect().center()).y()
+        self.assertLessEqual(abs(city_center - summary_center), 12)
+        self.assertLessEqual(status.height(), 48)
+        self.assertGreaterEqual(status.width(), 160)
+        self.assertLessEqual(status.width(), 280)
+        self.assertGreater(status.width(), status.height() * 4)
+
+    def test_home_lock_toggle_preserves_module_geometry_and_layout(self) -> None:
+        items = [
+            {
+                "name": f"Application {index}.lnk",
+                "path": fr"D:\\Desktop\\Application {index}.lnk",
+                "kind": "file",
+                "source": "app",
+            }
+            for index in range(8)
+        ]
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent", "schedule", "calendar"],
+                "module_layout": {
+                    "recent": {"x": 0, "y": 0, "w": 3, "h": 3},
+                    "schedule": {"x": 3, "y": 0, "w": 2, "h": 1},
+                    "calendar": {"x": 5, "y": 0, "w": 3, "h": 2},
+                },
+                "recent_items": items,
+                "layout_locked": False,
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+        settings_spy = QSignalSpy(widget.settings_changed)
+
+        cards = {
+            module_id: widget.findChild(QWidget, f"HomeModuleCard-{module_id}")
+            for module_id in ("recent", "schedule", "calendar")
+        }
+        self.assertTrue(all(card is not None for card in cards.values()))
+        before_geometry = {
+            module_id: QRect(card.geometry())
+            for module_id, card in cards.items()
+        }
+        before_layout = {
+            module_id: dict(item)
+            for module_id, item in widget._module_layout.items()
+        }
+
+        widget._set_layout_locked(True, emit=True)
+        type(self).app.processEvents()
+
+        self.assertEqual(
+            {
+                module_id: QRect(card.geometry())
+                for module_id, card in cards.items()
+            },
+            before_geometry,
+        )
+        self.assertEqual(widget._module_layout, before_layout)
+        self.assertEqual(settings_spy.count(), 1)
+        latest = settings_spy.at(0)[0]
+        self.assertTrue(latest["layout_locked"])
+        self.assertEqual(latest["module_layout"], before_layout)
+
+    def test_home_recent_extra_height_stays_below_content(self) -> None:
+        items = [
+            {
+                "name": f"Application {index}",
+                "path": fr"D:\\Apps\\Application {index}.exe",
+                "kind": "file",
+                "source": "windows-usage",
+                "launch_count": 8 - index,
+            }
+            for index in range(8)
+        ]
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "module_layout": {
+                    "recent": {"x": 0, "y": 0, "w": 3, "h": 3},
+                },
+                "program_usage_items": items,
+                "layout_locked": False,
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+
+        card = widget.findChild(QWidget, "HomeModuleCard-recent")
+        grid = widget.findChild(QWidget, "HomeProgramUsageIconGrid")
+        self.assertIsNotNone(card)
+        self.assertIsNotNone(grid)
+        source = next(
+            label
+            for label in card.findChildren(QLabel)
+            if label.text().startswith("统计：")
+        )
+
+        self.assertLessEqual(source.height(), source.sizeHint().height() + 4)
+        self.assertLessEqual(grid.y() - (source.y() + source.height()), 12)
+        self.assertGreaterEqual(card.height() - (grid.y() + grid.height()), 72)
+
+    def test_home_lock_controls_fade_without_moving_cards(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "module_layout": {
+                    "recent": {"x": 0, "y": 0, "w": 3, "h": 2},
+                },
+                "layout_locked": True,
+                "reduced_motion": False,
+            }
+        )
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+
+        card = widget.findChild(QWidget, "HomeModuleCard-recent")
+        handle = widget.findChild(QPushButton, "HomeModuleDragHandle-recent")
+        self.assertIsNotNone(card)
+        self.assertIsNotNone(handle)
+        geometry = QRect(card.geometry())
+
+        widget._set_layout_locked(False)
+        type(self).app.processEvents()
+
+        self.assertEqual(card.geometry(), geometry)
+        self.assertTrue(handle.isVisible())
+        self.assertIsNotNone(handle.graphicsEffect())
+        self.assertTrue(self._wait_until(lambda: handle.graphicsEffect() is None))
+
+        widget._set_layout_locked(True)
+        type(self).app.processEvents()
+
+        self.assertEqual(card.geometry(), geometry)
+        self.assertTrue(handle.isVisible())
+        self.assertIsNotNone(handle.graphicsEffect())
+        self.assertTrue(
+            self._wait_until(
+                lambda: not handle.isVisible() and handle.graphicsEffect() is None
+            )
+        )
+
+    def test_home_event_filter_ignores_events_during_teardown(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "layout_locked": True,
+                "reduced_motion": True,
+            }
+        )
+        card = widget.findChild(QWidget, "HomeModuleCard-recent")
+        self.assertIsNotNone(card)
+        original_locked = widget._layout_locked
+
+        del widget._layout_locked
+        try:
+            self.assertFalse(widget.eventFilter(card, QEvent(QEvent.Type.MouseMove)))
+        finally:
+            widget._layout_locked = original_locked
+
+    def test_home_schedule_empty_state_uses_date_context_and_settings_action(self) -> None:
+        today = date.today()
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule"],
+                "module_layout": {
+                    "schedule": {"x": 0, "y": 0, "w": 2, "h": 2},
+                },
+                "selected_date": today.isoformat(),
+                "reduced_motion": True,
+            }
+        )
+        settings_spy = QSignalSpy(widget.home_settings_requested)
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+
+        card = widget.findChild(QWidget, "HomeModuleCard-schedule")
+        day_number = widget.findChild(QLabel, "HomeScheduleDateNumber")
+        date_context = widget.findChild(QLabel, "HomeScheduleDateContext")
+        empty_state = widget.findChild(QWidget, "HomeScheduleEmptyState")
+        add_button = widget.findChild(QPushButton, "HomeScheduleAddButton")
+
+        self.assertIsNotNone(card)
+        self.assertFalse(card.property("compact_empty"))
+        self.assertIsNotNone(day_number)
+        self.assertEqual(day_number.text(), str(today.day))
+        self.assertIsNotNone(date_context)
+        self.assertIn(f"{today.month}月", date_context.text())
+        self.assertIsNotNone(empty_state)
+        self.assertGreater(empty_state.height(), 100)
+        self.assertIsNotNone(add_button)
+
+        QTest.mouseClick(add_button, Qt.MouseButton.LeftButton)
+        type(self).app.processEvents()
+
+        self.assertEqual(settings_spy.count(), 1)
+        self.assertEqual(settings_spy.at(0)[0], "schedule")
+
 
     def test_home_module_order_changes_without_inline_editor(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -809,12 +1301,25 @@ class WidgetPluginTests(unittest.TestCase):
             int(round(widget._module_unit_step() * 4)),
             0,
         )
+        widget._update_module_drag_for_global_pos(invalid_release)
+        self.assertTrue(widget._drag_outline.isVisible())
+        self.assertEqual(widget.cursor().shape(), Qt.CursorShape.ForbiddenCursor)
+        self.assertEqual(widget._drag_outline.geometry(), widget._module_cards_by_id["weather"].geometry())
         widget._finish_module_drag(commit=True, global_pos=invalid_release)
         type(self).app.processEvents()
 
         self.assertEqual(widget._module_layout["weather"]["x"], 0)
         self.assertEqual(widget._module_layout["weather"]["y"], 1)
         self.assertGreaterEqual(settings_spy.count(), 1)
+        self.assertTrue(widget._drag_outline.isHidden())
+        saved_count = settings_spy.count()
+        QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+        widget._update_module_drag_for_global_pos(widget._module_drag_start_global - legal_delta)
+        self.assertEqual(widget._module_layout["weather"]["y"], 0)
+        QTest.keyClick(widget, Qt.Key.Key_Escape)
+        self.assertFalse(widget._module_drag_source_id)
+        self.assertEqual(widget._module_layout["weather"]["y"], 1)
+        self.assertEqual(settings_spy.count(), saved_count)
 
     def test_home_module_edge_resize_snaps_to_unit_width(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -1045,83 +1550,180 @@ class WidgetPluginTests(unittest.TestCase):
 
         self.assertEqual(definition.display_name, "主标签页")
         self.assertIn("今天", label_text)
-        self.assertIn("最近使用", label_text)
+        self.assertIn("常用程序", label_text)
         self.assertIn("今日日程", label_text)
         self.assertIn("网络收藏", label_text)
         self.assertIn("天气", label_text)
         self.assertNotIn("涓", label_text)
         self.assertNotIn("锟", label_text)
 
+    def test_home_recent_items_use_48px_icon_grid_and_hide_shortcut_suffix(self) -> None:
+        items = [
+            {
+                "name": f"Application {index}",
+                "path": fr"D:\Apps\Application {index}.exe",
+                "kind": "file",
+                "source": "windows-usage",
+                "launch_count": 8 - index,
+            }
+            for index in range(8)
+        ]
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "module_layout": {"recent": {"x": 0, "y": 0, "w": 3, "h": 2}},
+                "program_usage_items": items,
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+
+        grid = widget.findChild(QWidget, "HomeProgramUsageIconGrid")
+        buttons = [
+            button
+            for button in grid.findChildren(QToolButton)
+            if button.objectName().startswith("HomeProgramUsageOpen-")
+        ]
+
+        self.assertEqual(len(buttons), 6)
+        self.assertEqual(buttons[0].iconSize(), QSize(48, 48))
+        self.assertFalse(buttons[0].icon().isNull())
+        self.assertNotIn(".exe", buttons[0].text().lower())
+        self.assertEqual(grid.property("column_count"), 3)
+        self.assertEqual(grid.property("visible_item_count"), 6)
+        self.assertEqual(grid.property("hidden_item_count"), 2)
+
+    def test_home_recent_icon_grid_uses_one_column_at_one_unit_width(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "module_layout": {"recent": {"x": 0, "y": 0, "w": 1, "h": 2}},
+                "program_usage_items": [
+                    {"name": "One", "path": "D:/One.exe", "launch_count": 2},
+                    {"name": "Two", "path": "D:/Two.exe", "launch_count": 1},
+                ],
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+
+        grid = widget.findChild(QWidget, "HomeProgramUsageIconGrid")
+
+        self.assertIsNotNone(grid)
+        self.assertEqual(grid.property("column_count"), 1)
+
+    def test_home_recent_icon_grid_capacity_tracks_module_width_and_height(self) -> None:
+        items = [
+            {
+                "name": f"Application {index}",
+                "path": fr"D:\Apps\Application {index}.exe",
+                "launch_count": 8 - index,
+            }
+            for index in range(8)
+        ]
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "module_layout": {"recent": {"x": 0, "y": 0, "w": 2, "h": 1}},
+                "program_usage_items": items,
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1280, 760)
+        widget.show()
+        type(self).app.processEvents()
+
+        grid = widget.findChild(QWidget, "HomeProgramUsageIconGrid")
+        self.assertIsNotNone(grid)
+        self.assertEqual(grid.property("visible_item_count"), 2)
+        self.assertEqual(grid.property("hidden_item_count"), 6)
+
+        widget._set_module_span("recent", width=4, height=2)
+        type(self).app.processEvents()
+        grid = widget.findChild(QWidget, "HomeProgramUsageIconGrid")
+        self.assertEqual(grid.property("visible_item_count"), 8)
+        self.assertEqual(grid.property("hidden_item_count"), 0)
     def test_home_recent_item_button_exposes_path_tooltip_for_duplicate_names(self) -> None:
         widget = HomeDashboardWidget(
             {
-                "recent_items": [
-                    {"name": "report.pdf", "path": r"D:\Work\report.pdf", "kind": "file"},
-                    {"name": "report.pdf", "path": r"E:\Archive\report.pdf", "kind": "file"},
+                "program_usage_items": [
+                    {"name": "Editor", "path": r"D:\Work\Editor.exe", "launch_count": 2},
+                    {"name": "Editor", "path": r"E:\Archive\Editor.exe", "launch_count": 1},
                 ],
                 "reduced_motion": True,
             }
         )
 
-        first = widget.findChild(QPushButton, "HomeRecentOpen-0")
-        second = widget.findChild(QPushButton, "HomeRecentOpen-1")
+        first = widget.findChild(QToolButton, "HomeProgramUsageOpen-0")
+        second = widget.findChild(QToolButton, "HomeProgramUsageOpen-1")
         self.assertIsNotNone(first)
         self.assertIsNotNone(second)
-        self.assertEqual(first.text(), "report.pdf")
-        self.assertIn(r"D:\Work\report.pdf", first.toolTip())
-        self.assertIn(r"E:\Archive\report.pdf", second.toolTip())
+        self.assertIn("2 次", first.text())
+        self.assertIn(r"D:\Work\Editor.exe", first.toolTip())
+        self.assertIn(r"E:\Archive\Editor.exe", second.toolTip())
+
+    def test_home_card_edit_affordance_only_appears_when_unlocked(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["recent"],
+                "layout_locked": True,
+                "reduced_motion": True,
+            }
+        )
+        handle = widget.findChild(QPushButton, "HomeModuleDragHandle-recent")
+        inline = widget._inline_button("操作", widget)
+
+        self.assertIsNotNone(handle)
+        self.assertTrue(handle.isHidden())
+        self.assertGreaterEqual(inline.minimumHeight(), 32)
+
+        widget._set_layout_locked(False)
+        type(self).app.processEvents()
+
+        handle = widget.findChild(QPushButton, "HomeModuleDragHandle-recent")
+        self.assertFalse(handle.isHidden())
 
     def test_home_recent_item_button_exposes_recent_source_in_tooltip(self) -> None:
         widget = HomeDashboardWidget(
             {
-                "recent_items": [
+                "program_usage_items": [
                     {
-                        "name": "windows.docx",
-                        "path": r"D:\Desktop\windows.docx",
-                        "kind": "file",
-                        "source": "windows",
+                        "name": "Editor",
+                        "path": r"D:\Apps\Editor.exe",
+                        "launch_count": 5,
                     },
                     {
-                        "name": "app.pdf",
-                        "path": r"D:\Desktop\app.pdf",
-                        "kind": "file",
-                        "source": "app",
+                        "name": "Terminal",
+                        "path": r"D:\Apps\Terminal.exe",
+                        "launch_count": 2,
                     },
                 ],
                 "reduced_motion": True,
             }
         )
 
-        windows_button = widget.findChild(QPushButton, "HomeRecentOpen-0")
-        app_button = widget.findChild(QPushButton, "HomeRecentOpen-1")
-        self.assertIsNotNone(windows_button)
-        self.assertIsNotNone(app_button)
-        self.assertIn("Windows Recent", windows_button.toolTip())
-        self.assertIn("DesktopCleaner", app_button.toolTip())
+        first_button = widget.findChild(QToolButton, "HomeProgramUsageOpen-0")
+        second_button = widget.findChild(QToolButton, "HomeProgramUsageOpen-1")
+        self.assertIsNotNone(first_button)
+        self.assertIsNotNone(second_button)
+        self.assertIn("近 7 天启动 5 次", first_button.toolTip())
+        self.assertIn("近 7 天启动 2 次", second_button.toolTip())
 
-    def test_home_recent_module_displays_windows_recent_source_hint(self) -> None:
-        widget = HomeDashboardWidget(
-            {
-                "recent_items": [
-                    {
-                        "name": "windows.docx",
-                        "path": r"D:\Desktop\windows.docx",
-                        "kind": "file",
-                        "source": "windows",
-                    }
-                ],
-                "reduced_motion": True,
-            }
-        )
+    def test_home_recent_module_displays_program_usage_window_hint(self) -> None:
+        widget = HomeDashboardWidget({"reduced_motion": True})
 
         label_text = "\n".join(label.text() for label in widget.findChildren(QLabel))
-        self.assertIn("Windows 最近使用", label_text)
+        self.assertIn("统计：近 7 天启动次数", label_text)
 
     def test_home_recent_item_button_emits_open_request(self) -> None:
         widget = HomeDashboardWidget(
             {
-                "recent_items": [
-                    {"name": "paper.pdf", "path": r"D:\Desktop\paper.pdf", "kind": "file"}
+                "program_usage_items": [
+                    {"name": "Editor", "path": r"D:\Apps\Editor.exe", "launch_count": 3}
                 ],
                 "reduced_motion": True,
             }
@@ -1131,25 +1733,18 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
         spy = QSignalSpy(widget.item_open_requested)
 
-        button = widget.findChild(QPushButton, "HomeRecentOpen-0")
+        button = widget.findChild(QToolButton, "HomeProgramUsageOpen-0")
         self.assertIsNotNone(button)
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
 
         self.assertEqual(spy.count(), 1)
-        self.assertEqual(spy.at(0)[0], r"D:\Desktop\paper.pdf")
+        self.assertEqual(spy.at(0)[0], r"D:\Apps\Editor.exe")
 
-    def test_home_recent_refresh_button_emits_request(self) -> None:
+    def test_home_recent_has_no_manual_refresh_button(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
-        widget.resize(1100, 700)
-        widget.show()
-        type(self).app.processEvents()
-        spy = QSignalSpy(widget.recent_refresh_requested)
 
         button = widget.findChild(QPushButton, "HomeRecentRefreshButton")
-        self.assertIsNotNone(button)
-        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-
-        self.assertEqual(spy.count(), 1)
+        self.assertIsNone(button)
 
     def test_home_recent_clear_button_is_not_exposed_for_windows_recent(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -1173,18 +1768,102 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertEqual(latest["bookmarks"], [{"title": "OpenAI", "url": "https://openai.com"}])
 
         open_button = widget.findChild(QPushButton, "HomeBookmarkOpen-0")
-        delete_button = widget.findChild(QPushButton, "HomeBookmarkDelete-0")
+        delete_action = widget.findChild(QAction, "HomeBookmarkDelete-0")
         self.assertIsNotNone(open_button)
-        self.assertIsNotNone(delete_button)
+        self.assertIsNotNone(delete_action)
 
         QTest.mouseClick(open_button, Qt.MouseButton.LeftButton)
         self.assertEqual(open_spy.count(), 1)
         self.assertEqual(open_spy.at(0)[0], "https://openai.com")
 
-        QTest.mouseClick(delete_button, Qt.MouseButton.LeftButton)
+        menu_button = widget.findChild(QPushButton, "HomeBookmarkMenu-0")
+        self.assertIn(delete_action, menu_button.menu().actions())
+        delete_action.trigger()
         type(self).app.processEvents()
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         self.assertEqual(latest["bookmarks"], [])
+
+    def test_home_details_expand_switch_and_restore_in_all_widths(self) -> None:
+        selected = date.today().isoformat()
+        widget = HomeDashboardWidget({
+            "reminders": [
+                {"kind": "task", "id": str(i), "date": selected, "title": f"Task {i}"}
+                for i in range(20)
+            ],
+            "bookmarks": [{"title": f"Page {i}", "url": f"https://example.org/{i}"} for i in range(18)],
+            "reduced_motion": True,
+        })
+        widget.show()
+        changes = QSignalSpy(widget.settings_changed)
+        opened = QSignalSpy(widget.url_open_requested)
+        for width, columns in ((620, 1), (880, 4), (1200, 8)):
+            with self.subTest(columns=columns):
+                widget.resize(width, 720)
+                self.app.processEvents()
+                cards = widget._module_cards_by_id
+                self.assertEqual(widget._layout_columns, columns)
+                original = {key: card.geometry() for key, card in cards.items()}
+                weather = cards["weather"]
+                cards["schedule"].findChild(QPushButton, "HomeDetailsToggle").click()
+                self.app.processEvents()
+                self.assertGreater(cards["schedule"].height(), original["schedule"].height())
+                self.assertGreater(cards["recent"].y(), original["recent"].y())
+                self.assertIsNotNone(cards["schedule"].findChild(QPushButton, "HomeScheduleTaskDone-19"))
+                cards["bookmarks"].findChild(QPushButton, "HomeDetailsToggle").click()
+                self.app.processEvents()
+                self.assertEqual(cards["schedule"].geometry(), original["schedule"])
+                scroll = cards["bookmarks"].findChild(QScrollArea, "HomeExpandedScroll")
+                self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
+                last = cards["bookmarks"].findChild(QPushButton, "HomeBookmarkOpen-17")
+                scroll.ensureWidgetVisible(last)
+                last.click()
+                self.assertEqual(opened.at(opened.count()-1)[0], "https://example.org/17")
+                cards["bookmarks"].findChild(QPushButton, "HomeDetailsToggle").click()
+                self.assertEqual(original, {key: card.geometry() for key, card in cards.items()})
+                self.assertIs(cards["weather"], weather)
+        self.assertEqual(changes.count(), 0)
+
+    def test_home_date_selection_reuses_day_buttons_and_updates_expanded_schedule(self) -> None:
+        selected = date(2026, 3, 17)
+        tomorrow = selected + timedelta(days=1)
+        entries = [{"id": str(i), "kind": "task", "date": selected.isoformat(), "title": str(i)}
+                   for i in range(9)]
+        entries.append({"id": "tomorrow", "kind": "task", "date": tomorrow.isoformat(), "title": "Follow up"})
+        widget = HomeDashboardWidget({"selected_date": selected.isoformat(), "reminders": entries})
+        widget.resize(1200, 720)
+        widget.show()
+        self.app.processEvents()
+        cards = widget._module_cards_by_id
+        stable = {key: card for key, card in cards.items() if key != "schedule"}
+        cards["schedule"].findChild(QPushButton, "HomeDetailsToggle").click()
+        if selected != date.today():
+            self.assertNotIn("今日待办", [label.text() for label in cards["schedule"].findChildren(QLabel)])
+        day = cards["calendar"].findChild(QPushButton, f"HomeCalendarDay-{tomorrow}")
+        day.click()
+        cards["schedule"].findChild(QPushButton, "HomeScheduleTaskDone-tomorrow").click()
+        self.assertFalse(day.property("has_reminder"))
+        cards["schedule"].findChild(QPushButton, "HomeScheduleUndoButton").click()
+        self.assertTrue(day.property("has_reminder"))
+        self.assertEqual(widget._expanded_module, "schedule")
+        self.assertTrue(all(cards[key] is card for key, card in stable.items()))
+        cards["calendar"].findChild(QPushButton, "HomeCalendarNextMonthButton").click()
+        self.assertEqual(widget._selected_date(), date(2026, 4, 18))
+        self.assertIsNot(cards["calendar"], stable["calendar"])
+        self.assertTrue(any("04-18" in label.text() and "没有安排" in label.text()
+                            for label in cards["schedule"].findChildren(QLabel)))
+        widget._toggle_layout_lock()
+        QTest.qWait(150)
+        self.assertEqual(widget._expanded_module, "")
+
+    def test_home_one_row_schedule_names_the_selected_empty_day(self) -> None:
+        tomorrow = date.today() + timedelta(days=1)
+        widget = HomeDashboardWidget({
+            "modules": ["schedule"], "selected_date": tomorrow.isoformat(),
+            "module_layout": {"schedule": {"x": 0, "y": 0, "w": 4, "h": 1}},
+        })
+        labels = [label.text() for label in widget.findChildren(QLabel)]
+        self.assertIn(f"{tomorrow:%m-%d} 没有安排。", labels)
+        self.assertNotIn("今天没有安排。", labels)
 
     def test_home_bookmarks_update_existing_url_instead_of_duplicating(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -1287,6 +1966,145 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertEqual(latest["bookmarks"], expected)
         self.assertEqual(latest["module_settings"]["bookmarks"]["bookmarks"], expected)
 
+    def test_home_schedule_renders_timed_events_and_tasks(self) -> None:
+        today = date.today().isoformat()
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule"],
+                "module_layout": {"schedule": {"x": 0, "y": 0, "w": 2, "h": 2}},
+                "module_settings": {
+                    "schedule": {
+                        "reminders": [
+                            {
+                                "id": "event-1",
+                                "kind": "event",
+                                "date": today,
+                                "title": "Design review",
+                                "start_time": "09:00",
+                                "end_time": "10:00",
+                                "alert_minutes": 10,
+                                "color": "blue",
+                            },
+                            {
+                                "id": "task-1",
+                                "kind": "task",
+                                "date": today,
+                                "title": "Write notes",
+                                "color": "slate",
+                                "done": False,
+                            },
+                        ]
+                    }
+                },
+                "reduced_motion": True,
+            }
+        )
+
+        card = widget.findChild(QWidget, "HomeModuleCard-schedule")
+        self.assertIsNotNone(card)
+        labels = "\n".join(label.text() for label in card.findChildren(QLabel))
+
+        self.assertIn("09:00", labels)
+        self.assertIn("10:00", labels)
+        self.assertIn("Design review", labels)
+        self.assertIn("Write notes", labels)
+        self.assertIsNotNone(
+            widget.findChild(QPushButton, "HomeScheduleTaskDone-task-1")
+        )
+
+    def test_home_schedule_expanded_timeline_shows_all_day_overdue_and_completed(self) -> None:
+        selected = date.today() - timedelta(days=1)
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule"],
+                "selected_date": selected.isoformat(),
+                "module_layout": {"schedule": {"x": 0, "y": 0, "w": 8, "h": 2}},
+                "module_settings": {
+                    "schedule": {
+                        "reminders": [
+                            {
+                                "id": "all-day",
+                                "kind": "event",
+                                "date": selected.isoformat(),
+                                "title": "Conference",
+                            },
+                            {
+                                "id": "overdue",
+                                "kind": "task",
+                                "date": selected.isoformat(),
+                                "title": "Submit notes",
+                            },
+                            {
+                                "id": "completed",
+                                "kind": "task",
+                                "date": selected.isoformat(),
+                                "title": "Prepare slides",
+                                "done": True,
+                            },
+                        ]
+                    }
+                },
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(1100, 700)
+        widget.show()
+        type(self).app.processEvents()
+
+        card = widget.findChild(QWidget, "HomeModuleCard-schedule")
+        labels = "\n".join(label.text() for label in card.findChildren(QLabel))
+        completed_button = widget.findChild(
+            QPushButton,
+            "HomeScheduleTaskDone-completed",
+        )
+
+        self.assertIn("全天", labels)
+        self.assertIn("已逾期", labels)
+        self.assertIn("已完成", labels)
+        self.assertIsNotNone(completed_button)
+        self.assertFalse(completed_button.isEnabled())
+
+    def test_home_schedule_task_completion_can_be_undone(self) -> None:
+        today = date.today().isoformat()
+        widget = HomeDashboardWidget(
+            {
+                "modules": ["schedule"],
+                "module_settings": {
+                    "schedule": {
+                        "reminders": [
+                            {
+                                "id": "task-1",
+                                "kind": "task",
+                                "date": today,
+                                "title": "Write notes",
+                                "color": "slate",
+                                "done": False,
+                            }
+                        ]
+                    }
+                },
+                "reduced_motion": True,
+            }
+        )
+        widget.resize(900, 600)
+        widget.show()
+        type(self).app.processEvents()
+        settings_spy = QSignalSpy(widget.settings_changed)
+        done_button = widget.findChild(QPushButton, "HomeScheduleTaskDone-task-1")
+        self.assertIsNotNone(done_button)
+        QTest.mouseClick(done_button, Qt.MouseButton.LeftButton)
+        type(self).app.processEvents()
+
+        latest = settings_spy.at(settings_spy.count() - 1)[0]
+        self.assertTrue(latest["reminders"][0]["done"])
+        undo_button = widget.findChild(QPushButton, "HomeScheduleUndoButton")
+        self.assertIsNotNone(undo_button)
+        QTest.mouseClick(undo_button, Qt.MouseButton.LeftButton)
+        type(self).app.processEvents()
+
+        latest = settings_spy.at(settings_spy.count() - 1)[0]
+        self.assertFalse(latest["reminders"][0]["done"])
+
     def test_home_reminders_write_module_settings_and_legacy_root_settings(self) -> None:
         widget = HomeDashboardWidget(
             {"selected_date": "2026-06-07", "reduced_motion": True}
@@ -1317,9 +2135,7 @@ class WidgetPluginTests(unittest.TestCase):
             [{"date": date.today().isoformat(), "text": "18:00 复盘"}],
         )
 
-        delete_button = widget.findChild(QPushButton, "HomeReminderDelete-0")
-        self.assertIsNotNone(delete_button)
-        QTest.mouseClick(delete_button, Qt.MouseButton.LeftButton)
+        widget._delete_reminder(0)
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
@@ -1333,7 +2149,14 @@ class WidgetPluginTests(unittest.TestCase):
                 "module_settings": {
                     "schedule": {
                         "reminders": [
-                            {"date": today, "text": "09:00 standup"},
+                            {
+                                "id": "task-1",
+                                "kind": "task",
+                                "date": today,
+                                "title": "standup",
+                                "color": "slate",
+                                "done": False,
+                            },
                         ],
                     },
                 },
@@ -1344,19 +2167,31 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
         settings_spy = QSignalSpy(widget.settings_changed)
 
-        done_button = widget.findChild(QPushButton, "HomeReminderDone-0")
+        done_button = widget.findChild(QPushButton, "HomeScheduleTaskDone-task-1")
         self.assertIsNotNone(done_button)
         QTest.mouseClick(done_button, Qt.MouseButton.LeftButton)
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        expected = [{"date": today, "text": "09:00 standup", "done": True}]
+        expected = [
+            {
+                "id": "task-1",
+                "kind": "task",
+                "date": today,
+                "title": "standup",
+                "color": "slate",
+                "done": True,
+            }
+        ]
         self.assertEqual(latest["reminders"], expected)
         self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
         schedule_card = widget.findChild(QWidget, "HomeModuleCard-schedule")
         self.assertIsNotNone(schedule_card)
         labels = "\n".join(label.text() for label in schedule_card.findChildren(QLabel))
-        self.assertNotIn("09:00 standup", labels)
+        self.assertIn("已完成：standup", labels)
+        self.assertIsNone(
+            widget.findChild(QPushButton, "HomeScheduleTaskDone-task-1")
+        )
 
     def test_home_done_reminders_can_be_restored(self) -> None:
         today = date.today().isoformat()
@@ -1453,7 +2288,8 @@ class WidgetPluginTests(unittest.TestCase):
         labels = "\n".join(
             label.text() for label in widget.findChildren(QLabel) if label.isVisible()
         )
-        self.assertIn("09:00 tomorrow", labels)
+        self.assertIn("09:00", labels)
+        self.assertIn("tomorrow", labels)
         self.assertNotIn("08:00 today", labels)
 
         widget._add_reminder("10:00 call")
@@ -1593,6 +2429,24 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertIn("Paris", labels)
         self.assertIn("Sunny · 20°C", labels)
         self.assertIn("天气刷新失败，请稍后再试", labels)
+
+    def test_home_weather_card_shows_open_meteo_attribution(self) -> None:
+        widget = HomeDashboardWidget(
+            {
+                "weather": {
+                    "city": "Bristol",
+                    "summary": "Cloudy",
+                    "provider": "open-meteo",
+                },
+                "reduced_motion": True,
+            }
+        )
+
+        card = widget.findChild(QWidget, "HomeModuleCard-weather")
+        self.assertIsNotNone(card)
+        labels = "\n".join(label.text() for label in card.findChildren(QLabel))
+
+        self.assertIn("Open-Meteo", labels)
 
     def test_home_weather_refresh_button_emits_city(self) -> None:
         widget = HomeDashboardWidget({"weather": {"city": "London"}, "reduced_motion": True})

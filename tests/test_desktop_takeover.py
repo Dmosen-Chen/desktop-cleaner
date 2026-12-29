@@ -275,6 +275,56 @@ class DesktopTakeoverServiceTests(unittest.TestCase):
 
         self.assertFalse(service.restore_explorer_icons())
 
+    def test_reassert_panel_order_groups_panels_directly_above_desktop(self) -> None:
+        class FakeUser32:
+            def __init__(self) -> None:
+                self.order = [900, 123, 800, 124, 10]
+                self.positions: list[tuple[int, int, int]] = []
+
+            def FindWindowW(self, class_name, _title):
+                return 10 if class_name == "Progman" else 0
+
+            def FindWindowExW(self, parent, _after, class_name, _title):
+                if class_name == "SHELLDLL_DefView" and int(parent) == 10:
+                    return 20
+                return 0
+
+            def EnumWindows(self, callback, lparam):
+                for hwnd in list(self.order):
+                    if not callback(hwnd, lparam):
+                        break
+                return 1
+
+            def GetWindow(self, hwnd, command):
+                if command != 3:
+                    raise AssertionError(f"unexpected GetWindow command: {command}")
+                index = self.order.index(int(hwnd))
+                return self.order[index - 1] if index else 0
+
+            def SetWindowPos(self, hwnd, after, _x, _y, _width, _height, flags):
+                hwnd_value = int(hwnd)
+                after_value = int(after)
+                self.positions.append((hwnd_value, after_value, int(flags)))
+                self.order.remove(hwnd_value)
+                self.order.insert(self.order.index(after_value) + 1, hwnd_value)
+                return 1
+
+        user32 = FakeUser32()
+        service = DesktopTakeoverService(platform_name="win32", user32=user32)
+        service._attached_hwnds = [123, 124]
+
+        self.assertTrue(service.reassert_panel_order())
+
+        self.assertEqual(user32.order[-3:], [123, 124, 10])
+        self.assertEqual(
+            [(hwnd, after) for hwnd, after, _flags in user32.positions],
+            [(123, 800), (124, 123)],
+        )
+        for _hwnd, _after, flags in user32.positions:
+            self.assertTrue(flags & 0x0001)
+            self.assertTrue(flags & 0x0002)
+            self.assertTrue(flags & 0x0010)
+
     def test_restore_icons_returns_false_when_desktop_window_is_missing(self) -> None:
         class FakeUser32:
             def FindWindowW(self, _class_name, _title):
