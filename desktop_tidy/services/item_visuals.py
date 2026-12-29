@@ -42,6 +42,13 @@ class WindowsShellIconProvider:
                     return shortcut_icon
             except Exception as exc:  # pragma: no cover - depends on local shell state.
                 log_exception(f"extract shortcut icon for {path}", exc)
+        if path.suffix.casefold() == ".exe":
+            try:
+                embedded_icon = self._extract_icon(path, 0, size)
+                if embedded_icon is not None and not embedded_icon.isNull():
+                    return embedded_icon
+            except Exception as exc:  # pragma: no cover - depends on local executable state.
+                log_exception(f"extract executable icon for {path}", exc)
         try:
             shell_icon = self._shell_icon(path, size)
             if shell_icon is not None and not shell_icon.isNull():

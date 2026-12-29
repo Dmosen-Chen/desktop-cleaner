@@ -51,7 +51,11 @@ jobs:
       - name: Install build requirements
         run: python -m pip install -r requirements-build.txt
       - name: Build executable
-        run: python -m PyInstaller --noconfirm --clean DesktopCleaner.spec
+        run: python scripts/build_pyinstaller.py
+      - name: Validate packaged dependencies
+        run: python scripts/verify_packaged_dependencies.py --artifact dist/DesktopCleaner.exe
+      - name: Smoke test executable
+        run: python scripts/smoke_exe.py --artifact dist/DesktopCleaner.exe
       - name: Validate release metadata and create checksum
         id: metadata
         shell: pwsh

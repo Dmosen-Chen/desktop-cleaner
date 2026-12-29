@@ -2,7 +2,9 @@ from desktop_tidy.widgets import home_layout
 from desktop_tidy.widgets.home_layout import (
     HomeLayoutSpec,
     build_default_module_layout,
+    build_recommended_home_layout,
     normalize_home_module_layout,
+    migrate_home_layout_preset,
     resize_module,
     set_module_position,
 )
@@ -193,3 +195,73 @@ def test_canonical_layout_extends_rows_when_initial_capacity_is_full():
         modules, specs, {"module_layout": layout}
     )
     assert normalized == layout
+
+
+def test_recommended_layout_prioritizes_full_width_schedule():
+    modules = ["recent", "schedule", "bookmarks", "calendar", "weather"]
+    specs = {
+        **SPECS,
+        "recent": HomeLayoutSpec(default_w=4, default_h=2),
+        "schedule": HomeLayoutSpec(default_w=8, default_h=2),
+        "calendar": HomeLayoutSpec(default_w=4, default_h=2),
+    }
+
+    layout = build_recommended_home_layout(modules, specs)
+
+    assert layout["schedule"] == {"x": 0, "y": 0, "w": 8, "h": 2}
+    assert layout["recent"] == {"x": 0, "y": 2, "w": 4, "h": 2}
+    assert layout["calendar"] == {"x": 4, "y": 2, "w": 4, "h": 2}
+    assert layout["bookmarks"] == {"x": 0, "y": 4, "w": 2, "h": 1}
+    assert layout["weather"] == {"x": 2, "y": 4, "w": 2, "h": 1}
+    _assert_non_overlapping(layout)
+
+
+def test_recommended_layout_removes_leading_rows_when_schedule_is_hidden():
+    modules = ["recent", "calendar"]
+    specs = {
+        "recent": HomeLayoutSpec(default_w=4, default_h=2),
+        "calendar": HomeLayoutSpec(default_w=4, default_h=2),
+    }
+
+    layout = build_recommended_home_layout(modules, specs)
+
+    assert layout["recent"] == {"x": 0, "y": 0, "w": 4, "h": 2}
+    assert layout["calendar"] == {"x": 4, "y": 0, "w": 4, "h": 2}
+
+
+def test_existing_v1_default_layout_is_not_replaced_by_new_preset():
+    modules = ["recent", "schedule", "bookmarks", "calendar", "weather"]
+    legacy = {
+        "recent": {"x": 0, "y": 0, "w": 4, "h": 1},
+        "schedule": {"x": 4, "y": 0, "w": 2, "h": 1},
+        "bookmarks": {"x": 6, "y": 0, "w": 2, "h": 1},
+        "calendar": {"x": 0, "y": 1, "w": 3, "h": 2},
+        "weather": {"x": 3, "y": 1, "w": 2, "h": 1},
+    }
+
+    layout, changed = migrate_home_layout_preset(
+        modules,
+        SPECS,
+        {"module_layout": legacy, "layout_preset_version": 1},
+    )
+
+    assert not changed
+    assert layout == legacy
+
+
+def test_v1_custom_layout_is_not_replaced_by_recommended_preset():
+    modules = ["recent", "schedule", "calendar"]
+    custom = {
+        "recent": {"x": 1, "y": 2, "w": 3, "h": 2},
+        "schedule": {"x": 4, "y": 2, "w": 2, "h": 1},
+        "calendar": {"x": 0, "y": 4, "w": 3, "h": 2},
+    }
+
+    layout, changed = migrate_home_layout_preset(
+        modules,
+        SPECS,
+        {"module_layout": custom, "layout_preset_version": 1},
+    )
+
+    assert not changed
+    assert layout == custom

@@ -70,14 +70,14 @@ def _card_style(accent_color: str) -> str:
         "QFrame#inlineGroupCard {"
         "  background: qlineargradient("
         "    x1:0, y1:0, x2:0, y2:1,"
-        "    stop:0 rgba(54, 40, 56, 0.96),"
-        "    stop:1 rgba(40, 28, 44, 0.96)"
+        "    stop:0 rgba(54, 40, 56, 245),"
+        "    stop:1 rgba(40, 28, 44, 245)"
         "  );"
         f"  border: 1px solid {color};"
         "  border-radius: 14px;"
         "}"
         "QWidget#inlineGroupHeader {"
-        "  background: rgba(255,255,255,0.08);"
+        "  background: rgba(255,255,255,20);"
         "  border-top-left-radius: 13px;"
         "  border-top-right-radius: 13px;"
         "}"
@@ -164,7 +164,7 @@ class InlineGroupExpansionWidget(QWidget):
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
         self._count_label.setStyleSheet(
-            "color: rgba(248,250,252,0.72); font-size: 12px;"
+            "color: rgba(248,250,252,184); font-size: 12px;"
         )
         header_layout.addStretch(1)
         header_layout.addWidget(self._title_label)
@@ -394,8 +394,8 @@ class InlineGroupExpansionWidget(QWidget):
         cell.setStyleSheet(
             "QWidget#inlineGroupItem { background: transparent; border: none; }"
             "QWidget#inlineGroupItem:hover {"
-            "  background: rgba(255,255,255,0.10);"
-            "  border: 1px solid rgba(255,255,255,0.18);"
+            "  background: rgba(255,255,255,26);"
+            "  border: 1px solid rgba(255,255,255,46);"
             "  border-radius: 10px;"
             "}"
         )

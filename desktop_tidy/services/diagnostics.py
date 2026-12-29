@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import json
 import os
@@ -41,6 +41,8 @@ class DiagnosticsSnapshot:
     process_id: int
     frozen: bool
     recent_errors: list[str]
+    display_topology: list[dict[str, object]] = field(default_factory=list)
+    topology_revision: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -59,6 +61,8 @@ class DiagnosticsService:
         executable_path_provider: Callable[[], Path] | None = None,
         panel_handles_provider: Callable[[], list[int]] | None = None,
         panel_window_count_provider: Callable[[], int] | None = None,
+        display_topology_provider: Callable[[], list[dict[str, object]]] | None = None,
+        topology_revision_provider: Callable[[], int] | None = None,
         config_saver: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
@@ -72,6 +76,10 @@ class DiagnosticsService:
         self._panel_window_count_provider = panel_window_count_provider or (
             lambda: len(self._panel_handles_provider())
         )
+        self._display_topology_provider = (
+            display_topology_provider or self._default_display_topology
+        )
+        self._topology_revision_provider = topology_revision_provider or (lambda: 0)
         self._config_saver = config_saver or (lambda: None)
 
     def collect_snapshot(self) -> DiagnosticsSnapshot:
@@ -98,6 +106,8 @@ class DiagnosticsService:
             process_id=os.getpid(),
             frozen=bool(getattr(sys, "frozen", False)),
             recent_errors=recent_errors,
+            display_topology=self._safe_display_topology(),
+            topology_revision=self._safe_topology_revision(),
         )
 
     def read_recent_logs(self, max_lines: int) -> list[str]:
@@ -202,6 +212,20 @@ class DiagnosticsService:
             log_exception("read panel window count for diagnostics", exc)
             return 0
 
+    def _safe_display_topology(self) -> list[dict[str, object]]:
+        try:
+            return [dict(entry) for entry in self._display_topology_provider()]
+        except Exception as exc:
+            log_exception("read display topology for diagnostics", exc)
+            return []
+
+    def _safe_topology_revision(self) -> int:
+        try:
+            return max(0, int(self._topology_revision_provider()))
+        except Exception as exc:
+            log_exception("read display topology revision for diagnostics", exc)
+            return 0
+
     def _safe_save(self) -> None:
         try:
             self._config_saver()
@@ -213,6 +237,12 @@ class DiagnosticsService:
         if getattr(sys, "frozen", False):
             return Path(sys.executable)
         return Path(sys.argv[0] or sys.executable)
+
+    @staticmethod
+    def _default_display_topology() -> list[dict[str, object]]:
+        from desktop_tidy.services.display_geometry import current_display_topology
+
+        return current_display_topology()
 
     @staticmethod
     def _write_file_if_exists(

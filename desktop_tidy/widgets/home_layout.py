@@ -10,6 +10,22 @@ HOME_GRID_MAX_ROWS = 6
 HOME_MODULE_MAX_HEIGHT_UNITS = 3
 
 HomeModuleLayout = dict[str, dict[str, int]]
+HOME_LAYOUT_PRESET_VERSION = 3
+LEGACY_HOME_LAYOUT_V1: HomeModuleLayout = {
+    "recent": {"x": 0, "y": 0, "w": 4, "h": 1},
+    "schedule": {"x": 4, "y": 0, "w": 2, "h": 1},
+    "bookmarks": {"x": 6, "y": 0, "w": 2, "h": 1},
+    "calendar": {"x": 0, "y": 1, "w": 3, "h": 2},
+    "weather": {"x": 3, "y": 1, "w": 2, "h": 1},
+}
+RECOMMENDED_HOME_LAYOUT_V3: HomeModuleLayout = {
+    "schedule": {"x": 0, "y": 0, "w": 8, "h": 2},
+    "recent": {"x": 0, "y": 2, "w": 4, "h": 2},
+    "calendar": {"x": 4, "y": 2, "w": 4, "h": 2},
+    "bookmarks": {"x": 0, "y": 4, "w": 2, "h": 1},
+    "weather": {"x": 2, "y": 4, "w": 2, "h": 1},
+    "module_manager": {"x": 4, "y": 4, "w": 2, "h": 1},
+}
 
 
 @dataclass(frozen=True)
@@ -155,6 +171,41 @@ def build_default_module_layout(
         layout[module_id] = _first_free_item(module_id, specs, layout)
     return layout
 
+
+def build_recommended_home_layout(
+    modules: list[str],
+    specs: Mapping[str, HomeLayoutSpec],
+) -> HomeModuleLayout:
+    layout: HomeModuleLayout = {}
+    for module_id in modules:
+        preferred = RECOMMENDED_HOME_LAYOUT_V3.get(module_id)
+        layout[module_id] = _first_free_item(
+            module_id,
+            specs,
+            layout,
+            preferred=preferred,
+        )
+    leading_rows = min((item["y"] for item in layout.values()), default=0)
+    if leading_rows:
+        for item in layout.values():
+            item["y"] -= leading_rows
+    return layout
+
+
+def migrate_home_layout_preset(
+    modules: list[str],
+    specs: Mapping[str, HomeLayoutSpec],
+    settings: Mapping[str, object],
+) -> tuple[HomeModuleLayout, bool]:
+    """Use the current preset only when no saved layout information exists."""
+
+    current = normalize_home_module_layout(modules, specs, settings)
+    if any(
+        isinstance(settings.get(key), Mapping) and bool(settings.get(key))
+        for key in ("module_layout", "module_spans", "module_positions")
+    ):
+        return current, False
+    return build_recommended_home_layout(modules, specs), True
 
 def normalize_home_module_layout(
     modules: list[str],

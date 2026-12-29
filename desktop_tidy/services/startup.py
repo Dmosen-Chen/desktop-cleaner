@@ -8,6 +8,7 @@ from pathlib import Path
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "DesktopCleaner"
+DISABLE_STARTUP_REGISTRATION_ENV = "DESKTOP_TIDY_DISABLE_STARTUP_REGISTRATION"
 
 
 @dataclass(frozen=True)
@@ -38,12 +39,16 @@ class StartupService:
         if registry is None:
             import winreg as registry  # type: ignore[no-redef]
 
+        expected_command = f'"{exe_path}"'
+        access = registry.KEY_SET_VALUE
+        if enabled:
+            access |= registry.KEY_QUERY_VALUE
         try:
             with registry.OpenKey(
                 registry.HKEY_CURRENT_USER,
                 RUN_KEY,
                 0,
-                registry.KEY_SET_VALUE,
+                access,
             ) as key:
                 if enabled:
                     registry.SetValueEx(
@@ -51,8 +56,20 @@ class StartupService:
                         VALUE_NAME,
                         0,
                         registry.REG_SZ,
-                        f'"{exe_path}"',
+                        expected_command,
                     )
+                    try:
+                        actual_command, value_kind = registry.QueryValueEx(key, VALUE_NAME)
+                    except OSError as exc:
+                        return StartupResult(
+                            False,
+                            f"could not verify startup registration: {exc}",
+                        )
+                    if (
+                        value_kind != registry.REG_SZ
+                        or str(actual_command).casefold() != expected_command.casefold()
+                    ):
+                        return StartupResult(False, "startup registration verification failed")
                 else:
                     try:
                         registry.DeleteValue(key, VALUE_NAME)

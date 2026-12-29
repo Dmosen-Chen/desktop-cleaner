@@ -42,17 +42,17 @@ _CARD_STYLE = (
     "QFrame#groupFolderCard {"
     "  background: qlineargradient("
     "    x1:0, y1:0, x2:0, y2:1,"
-    "    stop:0 rgba(58, 50, 68, 0.97),"
-    "    stop:1 rgba(38, 32, 48, 0.97)"
+    "    stop:0 rgba(58, 50, 68, 247),"
+    "    stop:1 rgba(38, 32, 48, 247)"
     "  );"
-    "  border: 1px solid rgba(255, 255, 255, 0.32);"
+    "  border: 1px solid rgba(255, 255, 255, 82);"
     "  border-radius: 16px;"
     "}"
 )
 _MEMBER_HOVER_STYLE = (
     "QWidget#groupPopupItem {"
-    "  background: rgba(255, 255, 255, 0.10);"
-    "  border: 1px solid rgba(255, 255, 255, 0.18);"
+    "  background: rgba(255, 255, 255, 26);"
+    "  border: 1px solid rgba(255, 255, 255, 46);"
     "  border-radius: 10px;"
     "}"
 )
@@ -67,10 +67,10 @@ def _header_style_for_accent(accent_color: str) -> str:
         color = QColor(DEFAULT_GROUP_ACCENT_COLOR)
     return (
         "QWidget#groupFolderHeader {"
-        f"  background: rgba({color.red()}, {color.green()}, {color.blue()}, 0.42);"
+        f"  background: rgba({color.red()}, {color.green()}, {color.blue()}, 107);"
         "  border-top-left-radius: 15px;"
         "  border-top-right-radius: 15px;"
-        "  border-bottom: 1px solid rgba(255, 255, 255, 0.14);"
+        "  border-bottom: 1px solid rgba(255, 255, 255, 36);"
         "}"
     )
 
@@ -140,7 +140,7 @@ class GroupFolderPopup(QWidget):
         self._count_label = QLabel(f"{len(self._members)} 项", self._header)
         self._count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._count_label.setStyleSheet(
-            "color: rgba(255,255,255,0.72); font-size: 12px; background: transparent;"
+            "color: rgba(255,255,255,184); font-size: 12px; background: transparent;"
         )
         header_layout.addWidget(self._title_label, stretch=1)
         header_layout.addWidget(self._count_label)

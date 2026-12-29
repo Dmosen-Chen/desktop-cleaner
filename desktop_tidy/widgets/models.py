@@ -14,8 +14,8 @@ class WidgetVisualPreset:
     accent_color: str = "#d99abd"
     background: str = "#51344a"
     foreground: str = "#ffe4f0"
-    secondary_foreground: str = "rgba(255,255,255,0.82)"
-    card_background: str = "rgba(34,31,40,0.90)"
+    secondary_foreground: str = "rgba(255,255,255,209)"
+    card_background: str = "rgba(34,31,40,230)"
     recommended_width: int = 320
     recommended_height: int = 190
     min_width: int = 260
@@ -41,7 +41,7 @@ class WidgetDefinition:
     visual_preset: str = "default"
     preview_background: str = "#51344a"
     preview_foreground: str = "#ffe4f0"
-    preview_secondary_foreground: str = "rgba(255,255,255,0.82)"
+    preview_secondary_foreground: str = "rgba(255,255,255,209)"
     visual: WidgetVisualPreset | None = None
 
     def __post_init__(self) -> None:

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 import atexit
 import weakref
+from collections import Counter, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
@@ -30,6 +31,10 @@ from desktop_tidy.services.desktop_index import (
     IndexChanges,
     IndexedItem,
 )
+from desktop_tidy.services.display_geometry import (
+    DisplayGeometryMonitor,
+    current_display_topology,
+)
 from desktop_tidy.services.desktop_location import windows_public_desktop
 from desktop_tidy.services.desktop_takeover import (
     DesktopRecoveryGuard,
@@ -45,13 +50,31 @@ from desktop_tidy.services.logging_setup import (
     configure_logging,
     get_logger,
     install_global_exception_hook,
+    log_event,
     log_exception,
 )
-from desktop_tidy.services.recent_items import RecentItemsStore, default_windows_recent_dir
+from desktop_tidy.services.program_usage import (
+    ProgramUsageStore,
+    normalize_program_usage_window,
+)
+from desktop_tidy.services.program_usage_monitor import (
+    ProgramLaunch,
+    WindowsProgramUsageMonitor,
+)
+from desktop_tidy.services.windows_program_usage import (
+    create_windows_program_usage_monitor,
+)
 from desktop_tidy.services.screens import available_screen_geometries, available_screens
-from desktop_tidy.services.startup import StartupService
+from desktop_tidy.services.startup import (
+    DISABLE_STARTUP_REGISTRATION_ENV,
+    StartupService,
+)
 from desktop_tidy.services.updates import DownloadResult, UpdateInfo, UpdateService
-from desktop_tidy.services.weather import OpenMeteoWeatherService, WeatherLookupError
+from desktop_tidy.services.weather import (
+    OpenMeteoWeatherService,
+    WeatherLocation,
+    WeatherLookupError,
+)
 from desktop_tidy.ui.app_icons import apply_application_icon
 from desktop_tidy.ui.item_grid import GroupBlock, ItemGridWidget
 from desktop_tidy.ui.panel_group import PanelGroupWidget
@@ -59,23 +82,25 @@ from desktop_tidy.ui.settings_window import SettingsWindow
 from desktop_tidy.ui.tray import TrayController
 from desktop_tidy.version import APP_VERSION
 from desktop_tidy.widgets.dashboard_modules import default_dashboard_modules
+from desktop_tidy.widgets.home_schedule import normalize_schedule_entries, schedule_alert
 
 
 APP_DIR_NAME = "DesktopCleaner"
 APP_CONFIG_NAME = "config.json"
 APP_APPEARANCE_DEFAULTS = AppearanceSettings("#000000", 0.60)
-_REMINDER_TIME_RE = re.compile(
-    r"^\s*(?:(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}\s+)?"
-    r"(?P<hour>[0-2]?\d):(?P<minute>[0-5]\d)\b"
-)
 _WEATHER_CACHE_TTL_SECONDS = 30 * 60
+_PANEL_GEOMETRY_WATCHDOG_INTERVAL_MS = 5_000
+_DISPLAY_GEOMETRY_RESTORE_DELAY_MS = 300
 _HOME_MODULE_DATA_KEYS = {
-    "recent": "recent_items",
+    "recent": "program_usage_items",
     "schedule": "reminders",
     "bookmarks": "bookmarks",
     "calendar": "selected_date",
     "weather": "weather",
 }
+_PROGRAM_USAGE_PREFERENCES = (
+    "program_usage_window_days", "program_usage_pinned_paths", "program_usage_excluded_paths",
+)
 
 
 def resolve_startup_executable_path(
@@ -133,11 +158,12 @@ def visible_entries_for_active_tab(
     index: DesktopIndex,
     *,
     active_tab_id: str | None = None,
+    snapshot: list[IndexedItem] | None = None,
 ) -> list[IndexedItem]:
     tab_id = active_tab_id or config.panel_groups[0].active_tab_id
     desktop_entries = [
         entry
-        for entry in index.scan()
+        for entry in (index.scan() if snapshot is None else snapshot)
         if classify_path(entry.path, config) == tab_id
     ]
     external_entries = [
@@ -286,6 +312,7 @@ def _restore_takeover_on_process_exit(takeover_service: DesktopTakeoverService) 
 _active_desktop_apps: weakref.WeakSet[DesktopCleanerApplication] = weakref.WeakSet()
 _focus_hook_installed = False
 _mouse_filter: _GlobalMouseFilter | None = None
+_display_geometry_monitor: DisplayGeometryMonitor | None = None
 
 
 class _GlobalMouseFilter(QObject):
@@ -309,6 +336,14 @@ def _dispatch_application_focus_changed(
         app._on_application_focus_changed(old, new)
 
 
+def _dispatch_display_geometry_changed() -> None:
+    for app in list(_active_desktop_apps):
+        if not _app_can_manage_group_folders(app):
+            _active_desktop_apps.discard(app)
+            continue
+        app._schedule_display_geometry_restore()
+
+
 def _app_can_manage_group_folders(app: DesktopCleanerApplication) -> bool:
     if app._shutdown_started or not app._panels:
         return False
@@ -321,6 +356,12 @@ def _app_can_manage_group_folders(app: DesktopCleanerApplication) -> bool:
 
 class _WeatherRefreshSignals(QObject):
     completed = Signal(int, str, object, object)
+    locations_completed = Signal(int, str, object, object)
+
+
+class _ProgramUsageSignals(QObject):
+    launched = Signal(object)
+    status_changed = Signal(str)
 
 
 class DesktopCleanerApplication:
@@ -338,8 +379,18 @@ class DesktopCleanerApplication:
         history_store: LayoutHistoryStore | None = None,
         update_service: UpdateService | None = None,
         weather_service: OpenMeteoWeatherService | None = None,
+        program_usage_store: ProgramUsageStore | None = None,
+        program_usage_monitor_factory: Callable[
+            [
+                Callable[[ProgramLaunch], None],
+                Callable[[str], None],
+            ],
+            WindowsProgramUsageMonitor,
+        ]
+        | None = None,
     ) -> None:
         should_configure_logging = config is None or store is not None
+        should_start_program_usage = config is None or program_usage_monitor_factory is not None
         if config is None:
             self.store = store or application_store()
             is_new_config = not self.store.path.is_file()
@@ -350,10 +401,37 @@ class DesktopCleanerApplication:
             is_new_config = store is not None and not self.store.path.is_file()
         if is_new_config:
             apply_application_appearance_defaults(self.model.config)
-        self.recent_items_store = RecentItemsStore(
-            self.store.path.with_name("recent-items.json"),
-            windows_recent_dir=default_windows_recent_dir(),
+        if should_configure_logging:
+            configure_logging(self.store.path.parent)
+        self.program_usage_store = program_usage_store or ProgramUsageStore(
+            self.store.path.with_name("program-usage.json")
         )
+        self._program_usage_status = (
+            "starting" if should_start_program_usage else "inactive"
+        )
+        self._program_usage_signals = _ProgramUsageSignals()
+        self._program_usage_signals.launched.connect(
+            self._on_program_usage_launch_detected
+        )
+        self._program_usage_signals.status_changed.connect(
+            self._on_program_usage_status_changed
+        )
+        self.program_usage_monitor: WindowsProgramUsageMonitor | None = None
+        if should_start_program_usage:
+            factory = program_usage_monitor_factory or (
+                lambda on_launch, on_status: create_windows_program_usage_monitor(
+                    on_launch,
+                    on_status=on_status,
+                )
+            )
+            try:
+                self.program_usage_monitor = factory(
+                    self._program_usage_signals.launched.emit,
+                    self._program_usage_signals.status_changed.emit,
+                )
+            except Exception as exc:
+                self._program_usage_status = "unavailable"
+                log_exception("create program usage monitor", exc)
         existing_home = self.model.home_tab()
         existing_home_group = self.model.group(existing_home.group_id) if existing_home else None
         existing_home_active = existing_home_group.active_tab_id if existing_home_group else ""
@@ -362,8 +440,10 @@ class DesktopCleanerApplication:
             and existing_home_group.tab_ids[0] == existing_home.id
         )
         self._home_tab = self.model.ensure_home_tab()
+        calendar_selection_reset = self._reset_home_calendar_selection_for_session()
         self._home_startup_dirty = (
-            existing_home is None
+            calendar_selection_reset
+            or existing_home is None
             or existing_home_active != self._home_tab.id
             or not existing_home_first
         )
@@ -381,8 +461,6 @@ class DesktopCleanerApplication:
         self.startup_service = startup_service or StartupService()
         self.tray = tray_controller or TrayController()
         self.activation_server = activation_server or ActivationServer()
-        if should_configure_logging:
-            configure_logging(self.store.path.parent)
         self.history_store = history_store or LayoutHistoryStore(
             self.store.path.with_name("layout-history.json")
         )
@@ -401,6 +479,16 @@ class DesktopCleanerApplication:
         self._reminder_timer = QTimer()
         self._reminder_timer.setInterval(30_000)
         self._reminder_timer.timeout.connect(self._check_due_home_reminders)
+        self._panel_geometry_watchdog = QTimer()
+        self._panel_geometry_watchdog.setInterval(_PANEL_GEOMETRY_WATCHDOG_INTERVAL_MS)
+        self._panel_geometry_watchdog.timeout.connect(
+            self._on_panel_geometry_watchdog_timeout
+        )
+        self._display_geometry_restore_timer = QTimer()
+        self._display_geometry_restore_timer.setSingleShot(True)
+        self._display_geometry_restore_timer.timeout.connect(
+            self._on_display_geometry_restore_timeout
+        )
         if recover_abandoned_takeover(self.takeover_service, self._takeover_marker):
             self.model.config.desktop.restore_required = False
             self.model.config.desktop.explorer_icons_hidden = False
@@ -428,7 +516,11 @@ class DesktopCleanerApplication:
         self._weather_refresh_signals.completed.connect(
             self._on_weather_refresh_finished
         )
+        self._weather_refresh_signals.locations_completed.connect(
+            self._on_weather_location_search_finished
+        )
         self._weather_request_token = 0
+        self._weather_search_token = 0
         self._auto_weather_refresh_keys: set[str] = set()
         self._latest_update_info: UpdateInfo | None = None
         self._downloaded_update: DownloadResult | None = None
@@ -439,9 +531,14 @@ class DesktopCleanerApplication:
         self._sync_panel_snap_targets()
         _active_desktop_apps.add(self)
         application = QApplication.instance()
-        global _focus_hook_installed, _mouse_filter
+        global _focus_hook_installed, _mouse_filter, _display_geometry_monitor
         if application is not None:
             application.aboutToQuit.connect(self._on_about_to_quit)
+            if _display_geometry_monitor is None:
+                _display_geometry_monitor = DisplayGeometryMonitor(application)
+                _display_geometry_monitor.changed.connect(
+                    _dispatch_display_geometry_changed
+                )
             if not _focus_hook_installed:
                 application.focusChanged.connect(_dispatch_application_focus_changed)
                 _focus_hook_installed = True
@@ -452,6 +549,12 @@ class DesktopCleanerApplication:
         self.activation_server.activated.connect(self._show_panels_from_tray)
         self._check_due_home_reminders()
         self._reminder_timer.start()
+        if self.program_usage_monitor is not None:
+            try:
+                self.program_usage_monitor.start()
+            except Exception as exc:
+                self._program_usage_status = "unavailable"
+                log_exception("start program usage monitor", exc)
 
     def panel_widgets(self) -> list[PanelGroupWidget]:
         return list(self._panels.values())
@@ -678,13 +781,32 @@ class DesktopCleanerApplication:
                 pass
 
     def _on_about_to_quit(self) -> None:
+        self._shutdown(persist=True)
+
+    def _shutdown(self, *, persist: bool) -> None:
         if self._shutdown_started:
             return
         self._shutdown_started = True
+        self._deferred_save_timer.stop()
+        self._reminder_timer.stop()
+        self._panel_geometry_watchdog.stop()
+        self._display_geometry_restore_timer.stop()
+        if self.program_usage_monitor is not None:
+            try:
+                self.program_usage_monitor.stop(timeout=2.0)
+            except Exception as exc:
+                log_exception("stop program usage monitor", exc)
         self._weather_executor.shutdown(wait=False, cancel_futures=True)
         _active_desktop_apps.discard(self)
-        for panel in self._panels.values():
-            panel._persist_geometry_from_widget(update_rh=not panel.is_collapsed)
+        application = QApplication.instance()
+        if application is not None:
+            try:
+                application.aboutToQuit.disconnect(self._on_about_to_quit)
+            except (RuntimeError, TypeError):
+                pass
+        if not persist:
+            self._deferred_save_pending = False
+            return
         self._flush_deferred_save()
         restored = self._restore_desktop_takeover_if_needed()
         self._takeover_marker.clear()
@@ -786,30 +908,21 @@ class DesktopCleanerApplication:
     ) -> tuple[str, str] | None:
         if not isinstance(reminder, dict):
             return None
-        if bool(reminder.get("done")):
+        normalized = normalize_schedule_entries([reminder], fallback_date=now.date())
+        if not normalized:
             return None
-        date_value = str(reminder.get("date") or "").strip()
-        text = str(reminder.get("text") or reminder.get("title") or "").strip()
-        if not date_value or not text:
+        alert = schedule_alert(normalized[0], now, grace_minutes=5)
+        if alert is None:
             return None
-        try:
-            reminder_date = datetime.strptime(date_value, "%Y-%m-%d").date()
-        except ValueError:
-            return None
-        if reminder_date != now.date():
-            return None
-        match = _REMINDER_TIME_RE.match(text)
-        if not match:
-            return None
-        hour = int(match.group("hour"))
-        minute = int(match.group("minute"))
-        if hour > 23:
-            return None
-        reminder_time = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if reminder_time > now:
-            return None
-        return f"{date_value}|{text}", text
 
+        is_legacy = not any(
+            key in reminder for key in ("id", "kind", "start_time", "alert_minutes")
+        )
+        if is_legacy:
+            date_value = str(reminder.get("date") or "").strip()
+            text = str(reminder.get("text") or reminder.get("title") or "").strip()
+            return f"{date_value}|{text}", text
+        return alert.key, alert.title
     def _quit_from_tray(self) -> None:
         self._on_about_to_quit()
         application = QApplication.instance()
@@ -861,15 +974,61 @@ class DesktopCleanerApplication:
                 settings[key] = default_value
                 changed = True
 
-        recent_items = self.recent_items_store.dashboard_snapshot(limit=8)
-        if settings.get("recent_items") != recent_items:
-            settings["recent_items"] = recent_items
+        program_usage_window_days = normalize_program_usage_window(
+            settings.get("program_usage_window_days", 7)
+        )
+        if settings.get("program_usage_window_days") != program_usage_window_days:
+            settings["program_usage_window_days"] = program_usage_window_days
+            changed = True
+        pinned_paths = settings.get("program_usage_pinned_paths")
+        excluded_paths = settings.get("program_usage_excluded_paths")
+        program_usage_items = self.program_usage_store.ranked_snapshot(
+            days=program_usage_window_days,
+            limit=8,
+            pinned_paths=[str(path) for path in pinned_paths]
+            if isinstance(pinned_paths, list)
+            else [],
+            excluded_paths=[str(path) for path in excluded_paths]
+            if isinstance(excluded_paths, list)
+            else [],
+        )
+        if settings.get("program_usage_items") != program_usage_items:
+            settings["program_usage_items"] = program_usage_items
+            changed = True
+        if settings.get("program_usage_status") != self._program_usage_status:
+            settings["program_usage_status"] = self._program_usage_status
             changed = True
 
         if changed:
             home.widget_settings = settings
         standalone_changed = self._sync_standalone_home_tabs(exclude_tab_id=exclude_tab_id)
         return changed or standalone_changed
+
+    def _reset_home_calendar_selection_for_session(self) -> bool:
+        home = self.model.home_tab()
+        if home is None:
+            return False
+        settings = deepcopy(home.widget_settings)
+        modules = settings.get("module_settings")
+        module_settings = deepcopy(modules) if isinstance(modules, dict) else {}
+        stored_calendar = module_settings.get("calendar")
+        calendar_settings = (
+            deepcopy(stored_calendar) if isinstance(stored_calendar, dict) else {}
+        )
+        stored_date = str(
+            calendar_settings.get("selected_date")
+            or settings.get("selected_date")
+            or ""
+        ).strip()
+        today = date.today().isoformat()
+        if not stored_date or stored_date == today:
+            return False
+        calendar_settings["selected_date"] = today
+        module_settings["calendar"] = calendar_settings
+        settings["module_settings"] = module_settings
+        settings["selected_date"] = today
+        home.widget_settings = settings
+        return True
 
     def _standalone_home_module_id(self, widget_type: str) -> str:
         if not widget_type.startswith("home-"):
@@ -907,7 +1066,10 @@ class DesktopCleanerApplication:
 
         data_key = _HOME_MODULE_DATA_KEYS.get(module_id)
         if data_key:
-            if data_key in module_payload:
+            if module_id == "recent":
+                module_payload.pop(data_key, None)
+                data_value = deepcopy(home_settings.get(data_key, []))
+            elif data_key in module_payload:
                 data_value = deepcopy(module_payload[data_key])
             elif data_key in home_settings:
                 data_value = deepcopy(home_settings[data_key])
@@ -933,6 +1095,22 @@ class DesktopCleanerApplication:
         }
         if data_key and data_value is not None:
             settings[data_key] = data_value
+        if module_id in {"calendar", "schedule"}:
+            sibling = "calendar" if module_id == "schedule" else "schedule"
+            sibling_key = _HOME_MODULE_DATA_KEYS[sibling]
+            sibling_payload = all_module_settings.get(sibling, {}) if isinstance(all_module_settings, dict) else {}
+            if not isinstance(sibling_payload, dict):
+                sibling_payload = {}
+            settings[sibling_key] = deepcopy(sibling_payload.get(
+                sibling_key, home_settings.get(sibling_key, [] if sibling == "schedule" else ""),
+            ))
+        if module_id == "recent":
+            for key in _PROGRAM_USAGE_PREFERENCES:
+                if key in home_settings:
+                    settings[key] = deepcopy(home_settings[key])
+            settings["program_usage_status"] = str(
+                home_settings.get("program_usage_status") or "inactive"
+            )
         return settings
 
     def _sync_standalone_home_tabs(self, *, exclude_tab_id: str = "") -> bool:
@@ -952,7 +1130,10 @@ class DesktopCleanerApplication:
                 panel.active_tab_id in changed_tab_ids
                 and panel.active_tab_id != exclude_tab_id
             ):
-                panel.reload_from_model()
+                if not panel.update_active_widget_settings(
+                    self.model.tab(panel.active_tab_id).widget_settings
+                ):
+                    panel.reload_from_model()
         return bool(changed_tab_ids)
 
     def _merge_standalone_home_settings(
@@ -972,17 +1153,25 @@ class DesktopCleanerApplication:
         target_payload = (
             deepcopy(stored_payload) if isinstance(stored_payload, dict) else {}
         )
+        data_key = _HOME_MODULE_DATA_KEYS.get(module_id)
         source_modules = source_settings.get("module_settings")
         if isinstance(source_modules, dict):
             source_payload = source_modules.get(module_id)
             if isinstance(source_payload, dict):
-                target_payload.update(deepcopy(source_payload))
-        data_key = _HOME_MODULE_DATA_KEYS.get(module_id)
-        if data_key and data_key in source_settings:
+                incoming_payload = deepcopy(source_payload)
+                if module_id == "recent" and data_key:
+                    incoming_payload.pop(data_key, None)
+                target_payload.update(incoming_payload)
+        if module_id == "recent" and data_key:
+            target_payload.pop(data_key, None)
+            for key in _PROGRAM_USAGE_PREFERENCES:
+                if key in source_settings:
+                    settings[key] = deepcopy(source_settings[key])
+        elif data_key and data_key in source_settings:
             target_payload[data_key] = deepcopy(source_settings[data_key])
         module_settings[module_id] = target_payload
         settings["module_settings"] = module_settings
-        if data_key and data_key in target_payload:
+        if data_key and module_id != "recent" and data_key in target_payload:
             settings[data_key] = deepcopy(target_payload[data_key])
         if settings == home.widget_settings:
             return False
@@ -997,7 +1186,7 @@ class DesktopCleanerApplication:
         for panel in self._panels.values():
             self._refresh_panel_item_grid(panel)
 
-    def _refresh_panel_item_grid(self, panel: PanelGroupWidget) -> None:
+    def _refresh_panel_item_grid(self, panel: PanelGroupWidget, snapshot: list[IndexedItem] | None = None) -> None:
         active_tab_id = panel.active_tab_id
         panel.item_grid.set_active_tab_id(active_tab_id)
         tab = self.model.tab(active_tab_id)
@@ -1008,6 +1197,7 @@ class DesktopCleanerApplication:
             self.model.config,
             self.index,
             active_tab_id=active_tab_id,
+            snapshot=snapshot,
         )
         entries = arrange_entries_for_tab(self.model.config, entries, active_tab_id)
         group_blocks = group_blocks_for_tab(
@@ -1062,12 +1252,6 @@ class DesktopCleanerApplication:
         panel.widget_weather_refresh_requested.connect(
             self._on_widget_weather_refresh_requested
         )
-        panel.widget_recent_refresh_requested.connect(
-            self._on_widget_recent_refresh_requested
-        )
-        panel.widget_recent_clear_requested.connect(
-            self._on_widget_recent_clear_requested
-        )
         panel.item_dropped_on_tab.connect(self._on_item_dropped_on_tab)
         panel.item_drag_over_tab.connect(self._on_item_drag_over_tab)
         panel.group_merge_requested.connect(self._on_group_merge_requested)
@@ -1080,11 +1264,71 @@ class DesktopCleanerApplication:
         for panel in self._panels.values():
             panel.reload_from_model()
 
-    def _sync_panel_snap_targets(self) -> None:
-        screen_geometries = available_screen_geometries()
+    def _restore_drifted_panel_geometries(
+        self,
+        *,
+        reason: str,
+        refresh_screen_geometries: bool = True,
+    ) -> int:
+        screen_geometries = (
+            available_screen_geometries()
+            if refresh_screen_geometries
+            else None
+        )
+        restored = 0
+        remapped = False
+        for panel in self._panels.values():
+            if screen_geometries is not None:
+                remapped = panel.set_screen_geometries(screen_geometries) or remapped
+            before = panel.frameGeometry()
+            if not panel.restore_geometry_from_model_if_drifted():
+                continue
+            restored += 1
+            log_event(
+                "panel geometry restored: reason=%s group=%s screen=%s before=%s after=%s",
+                reason,
+                panel.group_id,
+                panel.screen_id,
+                before.getRect(),
+                panel.frameGeometry().getRect(),
+            )
+        if restored:
+            self._sync_panel_snap_targets(refresh_screen_geometries=False)
+        if remapped:
+            self.save()
+        return restored
+
+    def _on_panel_geometry_watchdog_timeout(self) -> None:
+        self._restore_drifted_panel_geometries(
+            reason="watchdog",
+            refresh_screen_geometries=False,
+        )
+        if self._takeover_active:
+            self._reassert_takeover_panel_order()
+
+    def _schedule_display_geometry_restore(self) -> None:
+        if self._shutdown_started:
+            return
+        self._display_geometry_restore_timer.start(_DISPLAY_GEOMETRY_RESTORE_DELAY_MS)
+
+    def _on_display_geometry_restore_timeout(self) -> None:
+        self._restore_drifted_panel_geometries(reason="display-change")
+
+    def _sync_panel_snap_targets(
+        self,
+        *,
+        refresh_screen_geometries: bool = True,
+    ) -> None:
+        screen_geometries = (
+            available_screen_geometries()
+            if refresh_screen_geometries
+            else None
+        )
         groups_by_id = {group.id: group for group in self.model.config.panel_groups}
+        remapped = False
         for group_id, panel in self._panels.items():
-            panel.set_screen_geometries(screen_geometries)
+            if screen_geometries is not None:
+                remapped = panel.set_screen_geometries(screen_geometries) or remapped
             source_screen_id = groups_by_id[group_id].screen_id
             panel.set_snap_rects(
                 [
@@ -1094,6 +1338,8 @@ class DesktopCleanerApplication:
                     and groups_by_id[other_id].screen_id == source_screen_id
                 ]
             )
+        if remapped:
+            self.save()
 
     def _panel_merge_bounds(
         self,
@@ -1157,27 +1403,50 @@ class DesktopCleanerApplication:
             return
         if tab.content_kind != "widget":
             return
+        if tab.widget_type == "home":
+            raw_layout = settings.get("module_layout")
+            layout_summary = {
+                str(module_id): {
+                    key: item[key]
+                    for key in ("x", "y", "w", "h")
+                    if key in item
+                }
+                for module_id, item in (
+                    raw_layout.items() if isinstance(raw_layout, dict) else ()
+                )
+                if isinstance(item, dict)
+            }
+            raw_modules = settings.get("modules")
+            log_event(
+                "home settings changed: tab=%s locked=%s modules=%s layout=%s",
+                tab_id,
+                bool(settings.get("layout_locked", True)),
+                [str(entry) for entry in raw_modules]
+                if isinstance(raw_modules, list)
+                else [],
+                layout_summary,
+            )
+        usage_changed = any(
+            key in settings and settings[key] != tab.widget_settings.get(key) for key in _PROGRAM_USAGE_PREFERENCES
+        )
         merged = dict(tab.widget_settings)
         merged.update(settings)
         tab.widget_settings = merged
         standalone_module_id = self._standalone_home_module_id(tab.widget_type)
         if tab.widget_type == "home":
-            self._sync_home_dashboard_settings(exclude_tab_id=tab.id)
+            if usage_changed:
+                self._sync_home_dashboard_settings(exclude_tab_id=tab.id)
+            else:
+                self._sync_standalone_home_tabs(exclude_tab_id=tab.id)
+            self._refresh_home_runtime_widget()
         elif standalone_module_id:
             home_changed = self._merge_standalone_home_settings(
                 standalone_module_id,
                 merged,
             )
-            self._sync_home_dashboard_settings(exclude_tab_id=tab.id)
+            self._sync_home_dashboard_settings()
             if home_changed:
-                home = self.model.home_tab()
-                if home is not None:
-                    home_panel = self._panels.get(home.group_id)
-                    if (
-                        home_panel is not None
-                        and home_panel.active_tab_id == home.id
-                    ):
-                        home_panel.reload_from_model()
+                self._refresh_home_runtime_widget()
         else:
             panel = self._panels.get(tab.group_id)
             if panel is not None and panel.active_tab_id == tab.id:
@@ -1398,35 +1667,93 @@ class DesktopCleanerApplication:
         self.save()
         self.refresh()
 
-    def _on_organize_requested(self, _group_id: str) -> None:
+    def _on_organize_requested(self, group_id: str) -> None:
+        snapshot = self.index.scan()
+        identities = [(entry.path, item_identity_key(entry.path)) for entry in snapshot]
+
+        def destinations() -> dict[str, set[str]]:
+            by_identity: dict[str, set[str]] = defaultdict(set)
+            for path, identity in identities:
+                by_identity[identity].add(classify_path(path, self.model.config))
+            for ref in self.model.config.external_refs:
+                by_identity[item_identity_key(Path(ref.canonical_path))].add(ref.target_tab_id)
+            return by_identity
+
+        before = destinations()
         issues = self.model.organize_by_rules(desktop_roots=self.index.directories())
+        counts: Counter[str] = Counter()
+        for identity, tabs in destinations().items():
+            added = tabs - before.get(identity, set())
+            if added and before.get(identity, set()) - tabs:
+                counts[sorted(added)[0]] += 1
+        message = "当前项目已按规则归类"
+        if counts:
+            detail = "、".join(
+                f"{tab.name} {counts[tab.id]} 项" for tab in self.model.config.panel_tabs if tab.id in counts
+            )
+            message = f"已重新归类 {counts.total()} 项：{detail}"
         if issues:
             get_logger().info("整理时修复: %s", "; ".join(issues))
-            preview = "; ".join(issues[:3])
-            if len(issues) > 3:
-                preview = f"{preview} 等 {len(issues)} 项"
-            self._notify_user("整理完成", f"已修复：{preview}")
+            message += f"。另已修复 {len(issues)} 项元数据问题"
         self.save()
-        self.refresh()
+        for panel in self._panels.values():
+            self._refresh_panel_item_grid(panel, snapshot)
+        if group_id in self._panels:
+            self._panels[group_id].show_organize_result(message)
 
     def _on_item_activated(self, path: Path) -> None:
         try:
             open_item(path)
+            self._reassert_takeover_panel_order()
         except Exception as exc:
             log_exception(f"open item {path}", exc)
             return
-        try:
-            self.recent_items_store.record(path)
-            if self._sync_home_dashboard_settings():
-                panel = self._panels.get(self._home_tab.group_id)
-                if panel is not None and panel.active_tab_id == self._home_tab.id:
-                    panel.reload_from_model()
-                self._schedule_deferred_save()
-        except Exception as exc:
-            log_exception(f"record recent item {path}", exc)
 
     def _on_widget_item_open_requested(self, path: str) -> None:
         self._on_item_activated(Path(path))
+
+    def _refresh_home_runtime_widget(self) -> None:
+        home = self.model.home_tab()
+        if home is None:
+            return
+        panel = self._panels.get(home.group_id)
+        if panel is None or panel.active_tab_id != home.id:
+            return
+        if not panel.update_active_widget_settings(home.widget_settings):
+            panel.reload_from_model()
+
+    def _on_program_usage_launch_detected(self, launch: object) -> None:
+        if self._shutdown_started or not isinstance(launch, ProgramLaunch):
+            return
+        try:
+            recorded = self.program_usage_store.record_launch(
+                launch.executable,
+                display_name=launch.display_name,
+                launched_at=launch.launched_at,
+            )
+        except Exception as exc:
+            log_exception("record program launch", exc)
+            return
+        if not recorded:
+            return
+        self._sync_home_dashboard_settings()
+        self._refresh_home_runtime_widget()
+        self._schedule_deferred_save()
+
+    def _on_program_usage_status_changed(self, status: str) -> None:
+        if self._shutdown_started:
+            return
+        normalized = (
+            status
+            if status in {"starting", "active", "unavailable", "inactive"}
+            else "unavailable"
+        )
+        if normalized == self._program_usage_status:
+            return
+        self._program_usage_status = normalized
+        self._sync_home_dashboard_settings()
+        self._refresh_home_runtime_widget()
+        self._schedule_deferred_save()
 
     def _on_widget_url_open_requested(self, url: str) -> None:
         try:
@@ -1434,25 +1761,14 @@ class DesktopCleanerApplication:
         except Exception as exc:
             log_exception(f"open url {url}", exc)
 
-    def _on_widget_recent_refresh_requested(self) -> None:
-        if not self._sync_home_dashboard_settings():
-            return
-        panel = self._panels.get(self._home_tab.group_id)
-        if panel is not None and panel.active_tab_id == self._home_tab.id:
-            panel.reload_from_model()
-        self._schedule_deferred_save()
-
-    def _on_widget_recent_clear_requested(self) -> None:
+    def _on_program_usage_clear_requested(self) -> None:
         try:
-            self.recent_items_store.clear()
+            self.program_usage_store.clear()
         except Exception as exc:
-            log_exception("clear recent items", exc)
+            log_exception("clear program usage", exc)
             return
-        if not self._sync_home_dashboard_settings():
-            return
-        panel = self._panels.get(self._home_tab.group_id)
-        if panel is not None and panel.active_tab_id == self._home_tab.id:
-            panel.reload_from_model()
+        self._sync_home_dashboard_settings()
+        self._refresh_home_runtime_widget()
         self._schedule_deferred_save()
 
     def _on_widget_weather_refresh_requested(self, city: str) -> None:
@@ -1462,18 +1778,133 @@ class DesktopCleanerApplication:
         home = self.model.home_tab()
         if home is None:
             return
+        weather_settings = self._home_weather_settings_for_tab(home.widget_settings)
+        location = self._weather_location_from_settings(weather_settings)
         self._weather_request_token += 1
         token = self._weather_request_token
-        future = self._weather_executor.submit(
-            self.weather_service.fetch_current,
-            city_value,
-        )
+        if location is not None and location.name.casefold() == city_value.casefold():
+            log_event("weather refresh requested: mode=coordinates")
+            future = self._weather_executor.submit(
+                self.weather_service.fetch_current_at,
+                location,
+            )
+        else:
+            log_event("weather refresh requested: mode=city")
+            future = self._weather_executor.submit(
+                self.weather_service.fetch_current,
+                city_value,
+            )
         future.add_done_callback(
             lambda done, request_token=token, request_city=city_value: self._emit_weather_refresh_result(
                 request_token,
                 request_city,
                 done,
             )
+        )
+
+    def _on_home_weather_search_requested(self, query: str) -> None:
+        query_value = " ".join(str(query).split())
+        if not query_value:
+            return
+        self._weather_search_token += 1
+        token = self._weather_search_token
+        log_event("weather location search requested")
+        future = self._weather_executor.submit(
+            self.weather_service.search_locations,
+            query_value,
+            5,
+        )
+        future.add_done_callback(
+            lambda done, request_token=token, request_query=query_value: self._emit_weather_location_search_result(
+                request_token,
+                request_query,
+                done,
+            )
+        )
+
+    def _emit_weather_location_search_result(
+        self,
+        token: int,
+        query: str,
+        future: Future,
+    ) -> None:
+        if self._shutdown_started:
+            return
+        locations = None
+        error = None
+        try:
+            locations = future.result()
+        except Exception as exc:
+            error = exc
+        self._weather_refresh_signals.locations_completed.emit(
+            token,
+            query,
+            locations,
+            error,
+        )
+
+    def _on_weather_location_search_finished(
+        self,
+        token: int,
+        query: str,
+        locations: object,
+        error: object,
+    ) -> None:
+        if self._shutdown_started or token != self._weather_search_token:
+            return
+        window = self._settings_window
+        if window is None or not isValid(window):
+            return
+        if error is not None:
+            log_event(
+                "weather location search failed: error=%s",
+                type(error).__name__,
+            )
+            window.set_home_weather_location_results(
+                query,
+                [],
+                error="\u57ce\u5e02\u641c\u7d22\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u3002",
+            )
+            return
+        result_list = list(locations) if isinstance(locations, list | tuple) else []
+        log_event("weather location search completed: results=%s", len(result_list))
+        window.set_home_weather_location_results(query, result_list)
+
+    def _home_weather_settings_for_tab(
+        self,
+        settings: dict[str, object],
+    ) -> dict[str, object]:
+        weather_settings = self._home_module_dict_setting(
+            settings,
+            "weather",
+            "weather",
+        )
+        legacy_weather = settings.get("weather")
+        if isinstance(legacy_weather, dict):
+            weather_settings = {**legacy_weather, **weather_settings}
+        return weather_settings
+
+    @staticmethod
+    def _weather_location_from_settings(
+        weather_settings: dict[str, object],
+    ) -> WeatherLocation | None:
+        city = str(weather_settings.get("city") or "").strip()
+        if not city:
+            return None
+        try:
+            latitude = float(weather_settings["latitude"])
+            longitude = float(weather_settings["longitude"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return WeatherLocation(
+            name=city,
+            country=str(weather_settings.get("country") or "").strip(),
+            admin1=str(weather_settings.get("admin1") or "").strip(),
+            latitude=latitude,
+            longitude=longitude,
+            provider=str(
+                weather_settings.get("location_provider") or "saved"
+            ).strip(),
         )
 
     def _maybe_auto_refresh_home_weather(self) -> None:
@@ -1572,15 +2003,15 @@ class DesktopCleanerApplication:
         if self._shutdown_started or token != self._weather_request_token:
             return
         if error is not None:
-            log_exception(f"refresh weather {city}", error)
+            self._auto_weather_refresh_keys.discard(city.casefold())
+            log_event(
+                "weather refresh failed: error=%s",
+                type(error).__name__,
+            )
             home = self.model.home_tab()
             if home is not None:
                 settings = dict(home.widget_settings)
-                weather_settings = self._home_module_dict_setting(
-                    settings,
-                    "weather",
-                    "weather",
-                )
+                weather_settings = self._home_weather_settings_for_tab(settings)
                 weather_settings.setdefault("city", city)
                 weather_settings["error"] = "天气刷新失败，请稍后再试"
                 self._set_home_module_setting(
@@ -1601,17 +2032,32 @@ class DesktopCleanerApplication:
         home = self.model.home_tab()
         if home is None:
             return
-        weather_settings = {
-            "city": report.city,
-            "summary": report.summary,
-            "provider": report.provider,
-            "fetched_at": datetime.now().isoformat(timespec="seconds"),
-        }
-        if report.temperature_c is not None:
-            weather_settings["temperature_c"] = report.temperature_c
-        if report.condition:
-            weather_settings["condition"] = report.condition
         settings = dict(home.widget_settings)
+        weather_settings = self._home_weather_settings_for_tab(settings)
+        weather_settings.update(
+            {
+                "city": str(getattr(report, "city", city) or city),
+                "summary": str(getattr(report, "summary", "") or ""),
+                "provider": str(getattr(report, "provider", "open-meteo") or "open-meteo"),
+                "fetched_at": datetime.now().isoformat(timespec="seconds"),
+            }
+        )
+        weather_settings.pop("error", None)
+        temperature = getattr(report, "temperature_c", None)
+        if temperature is not None:
+            weather_settings["temperature_c"] = temperature
+        condition = str(getattr(report, "condition", "") or "")
+        if condition:
+            weather_settings["condition"] = condition
+        for field in ("country", "admin1", "location_provider"):
+            value = str(getattr(report, field, "") or "").strip()
+            if value:
+                weather_settings[field] = value
+        for field in ("latitude", "longitude"):
+            value = getattr(report, field, None)
+            if value is not None:
+                weather_settings[field] = value
+        log_event("weather refresh completed: provider=%s", weather_settings["provider"])
         self._set_home_module_setting(
             settings,
             "weather",
@@ -1648,6 +2094,12 @@ class DesktopCleanerApplication:
                 ui_preferences=self.ui_preferences,
             )
             self._settings_window.config_saved.connect(self._on_settings_saved)
+            self._settings_window.home_weather_search_requested.connect(
+                self._on_home_weather_search_requested
+            )
+            self._settings_window.home_program_usage_clear_requested.connect(
+                self._on_program_usage_clear_requested
+            )
             self._settings_window.restore_desktop_requested.connect(
                 self._restore_desktop_from_settings
             )
@@ -1720,7 +2172,8 @@ class DesktopCleanerApplication:
             self._settings_window.update_replace_requested.connect(
                 self._on_update_replace_requested
             )
-        else:
+        elif not (section_name in {"modules", "schedule", "bookmarks", "weather"}
+                  and (self._settings_window.isVisible() or self._settings_window.has_pending_changes())):
             self._settings_window.set_configuration(
                 self.model.config,
                 group_id=group_id,
@@ -1728,13 +2181,13 @@ class DesktopCleanerApplication:
         self._settings_window.set_history_snapshots(self.history_store.load())
         self._refresh_settings_diagnostics()
         self._refresh_settings_update_state()
-        if section_name:
-            self._settings_window.select_section(section_name)
         if self._settings_window.windowState() & Qt.WindowState.WindowMinimized:
             self._settings_window.showNormal()
         self._settings_window.show()
         self._settings_window.raise_()
         self._settings_window.activateWindow()
+        if section_name:
+            self._settings_window.select_section(section_name)
 
     def _on_settings_saved(self) -> None:
         new_desktop = Path(self.model.config.desktop.path)
@@ -1754,6 +2207,8 @@ class DesktopCleanerApplication:
             panel.reload_from_model()
         self._sync_panel_snap_targets()
         self.refresh()
+        self._auto_weather_refresh_keys.clear()
+        self._maybe_auto_refresh_home_weather()
 
     def _restore_desktop_from_settings(self) -> None:
         # 设置里的「恢复桌面图标」语义是:把图标找回来并让它留住,
@@ -1989,6 +2444,12 @@ class DesktopCleanerApplication:
             executable_path_provider=self._startup_executable_path,
             panel_handles_provider=self._panel_native_handles,
             panel_window_count_provider=lambda: len(self._panels),
+            display_topology_provider=current_display_topology,
+            topology_revision_provider=lambda: (
+                _display_geometry_monitor.revision
+                if _display_geometry_monitor is not None
+                else 0
+            ),
             config_saver=self.save,
         )
 
@@ -2195,6 +2656,8 @@ class DesktopCleanerApplication:
         self._maybe_auto_refresh_home_weather()
         if self._home_startup_dirty:
             self._schedule_deferred_save()
+        if not self._panel_geometry_watchdog.isActive():
+            self._panel_geometry_watchdog.start()
         self._apply_startup_preference()
         self._apply_desktop_takeover_preference()
         return self.panel
@@ -2213,6 +2676,9 @@ class DesktopCleanerApplication:
         return resolve_startup_executable_path()
 
     def _apply_startup_preference(self) -> None:
+        if os.environ.get(DISABLE_STARTUP_REGISTRATION_ENV) == "1":
+            log_event("startup registration skipped: isolated session")
+            return
         startup_path = self._startup_executable_path()
         if self.model.config.desktop.startup_enabled and startup_path is None:
             detail = "开发模式下未找到 dist\\DesktopCleaner.exe，未写入开机启动项。"
@@ -2254,6 +2720,7 @@ class DesktopCleanerApplication:
             self._notify_user("桌面接管失败", "隐藏 Explorer 桌面图标失败，已自动恢复。")
             return
         self._takeover_active = True
+        self._reassert_takeover_panel_order()
         self.model.config.desktop.explorer_icons_hidden = True
         self._takeover_marker.mark_active()
         self.save()
@@ -2273,6 +2740,16 @@ class DesktopCleanerApplication:
         else:
             self.model.config.desktop.restore_required = True
         self.save()
+
+    def _reassert_takeover_panel_order(self) -> bool:
+        reassert = getattr(self.takeover_service, "reassert_panel_order", None)
+        if not callable(reassert):
+            return False
+        try:
+            return bool(reassert())
+        except Exception as exc:
+            log_exception("reassert desktop panel order", exc)
+            return False
 
     def _reassert_panel_desktop_layer(self) -> None:
         for panel in self._panels.values():
