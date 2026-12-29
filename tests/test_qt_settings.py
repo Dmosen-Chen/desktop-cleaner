@@ -239,7 +239,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertFalse(window.select_section("不存在的设置页"))
         self.assertEqual(window.current_section_name(), "主标签页设置")
 
-    def test_save_action_bar_stays_visible_outside_scrolling_page(self) -> None:
+    def test_save_action_bar_floats_in_bottom_right_only_when_dirty(self) -> None:
         window = self._make_window()
         self.assertTrue(window.select_section("主标签页设置"))
         window.resize(720, 480)
@@ -253,10 +253,23 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertIsNotNone(action_bar)
         self.assertIsNotNone(save_button)
         self.assertIsNotNone(home_scroll)
-        self.assertTrue(action_bar.isVisible())
-        self.assertTrue(save_button.isVisible())
+        self.assertEqual(action_bar.parent(), window)
         self.assertFalse(home_scroll.isAncestorOf(save_button))
         self.assertGreaterEqual(action_bar.height(), 48)
+        self.assertFalse(action_bar.isVisible())
+
+        original = window._desktop_path_edit.text()
+        window._desktop_path_edit.setText(original + "-changed")
+        type(self).app.processEvents()
+
+        self.assertTrue(action_bar.isVisible())
+        self.assertTrue(save_button.isVisible())
+        self.assertGreater(action_bar.x(), window.width() // 2)
+        self.assertGreater(action_bar.y(), window.height() // 2)
+
+        window._discard_pending_changes()
+        type(self).app.processEvents()
+        self.assertFalse(action_bar.isVisible())
 
     def test_wide_settings_window_constrains_the_page_content(self) -> None:
         window = self._make_window()
