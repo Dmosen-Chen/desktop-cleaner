@@ -277,6 +277,30 @@ def arrange_entries_for_tab(
     return ordered_entries + new_entries
 
 
+def anchor_paths_for_arranged(
+    config: Configuration,
+    arranged: list[IndexedItem],
+    tab_id: str,
+) -> list[Path]:
+    """把展示顺序折叠为分组锚点列表,与 manual_orders 的键语义保持一致。"""
+    member_to_anchor: dict[str, str] = {}
+    for group in config.item_groups:
+        if group.tab_id == tab_id and group.member_paths:
+            anchor = group.member_paths[0]
+            for member in group.member_paths:
+                member_to_anchor[member] = anchor
+    result: list[Path] = []
+    seen: set[str] = set()
+    for entry in arranged:
+        key = canonical_key(entry.path)
+        mapped = member_to_anchor.get(key, key)
+        if mapped in seen:
+            continue
+        seen.add(mapped)
+        result.append(Path(mapped))
+    return result
+
+
 def group_blocks_for_tab(
     config: Configuration,
     entries: list[IndexedItem],
@@ -938,6 +962,42 @@ class DesktopCleanerApplication:
         self.save()
         self.refresh()
 
+    def handle_paths_dropped_at(
+        self,
+        paths: list[Path],
+        tab_id: str,
+        before_path: Path | None = None,
+    ) -> None:
+        """按落点插入拖入的图标:写入手动顺序,不再交给「新文件位置」重排。"""
+        if self.model.config.new_item_placement == "resort_all":
+            self.model.config.new_item_placement = "append_end"
+            log_event("手动拖放已关闭「按规则重排全部」,改用落点顺序")
+        entries = visible_entries_for_active_tab(
+            self.model.config, self.index, active_tab_id=tab_id
+        )
+        arranged = arrange_entries_for_tab(self.model.config, entries, tab_id)
+        ordered_paths = anchor_paths_for_arranged(self.model.config, arranged, tab_id)
+        self.model.move_paths_to_tab(
+            paths,
+            tab_id,
+            desktop_roots=self.index.directories(),
+        )
+        dropped_keys = {canonical_key(path) for path in paths}
+        ordered_paths = [
+            path for path in ordered_paths if canonical_key(path) not in dropped_keys
+        ]
+        insert_at = len(ordered_paths)
+        if before_path is not None:
+            anchor_key = canonical_key(before_path)
+            for index, path in enumerate(ordered_paths):
+                if canonical_key(path) == anchor_key:
+                    insert_at = index
+                    break
+        ordered_paths[insert_at:insert_at] = paths
+        self.model.reorder_tab_items(tab_id, ordered_paths)
+        self.save()
+        self.refresh()
+
     def _sync_home_dashboard_settings(
         self,
         *,
@@ -1235,6 +1295,7 @@ class DesktopCleanerApplication:
         panel.settings_section_requested.connect(self._show_settings_section)
         panel.organize_requested.connect(self._on_organize_requested)
         panel.item_grid.paths_dropped.connect(self._on_paths_dropped)
+        panel.item_grid.paths_dropped_at.connect(self._on_paths_dropped_at)
         panel.item_grid.restore_auto_requested.connect(self._on_restore_auto_requested)
         panel.item_grid.item_activated.connect(self._on_item_activated)
         panel.item_grid.items_reordered.connect(self._on_items_reordered)
@@ -1607,6 +1668,12 @@ class DesktopCleanerApplication:
 
     def _on_paths_dropped(self, paths: object, tab_id: str) -> None:
         self.handle_paths_dropped(list(paths), tab_id)
+
+    def _on_paths_dropped_at(
+        self, paths: object, tab_id: str, before_path: object
+    ) -> None:
+        anchor = Path(before_path) if before_path else None
+        self.handle_paths_dropped_at(list(paths), tab_id, anchor)
 
     def _on_item_dropped_on_tab(self, paths: object, tab_id: str) -> None:
         tab = next(

@@ -1849,7 +1849,10 @@ class SettingsWindow(QWidget):
         for value, label in _NEW_ITEM_PLACEMENT_CHOICES:
             self._new_item_placement_combo.addItem(label, value)
         self._sync_new_item_placement_combo()
-        form.addRow("新文件位置", self._new_item_placement_combo)
+        form.addRow("新文件位置（自动归类时）", self._new_item_placement_combo)
+        self._new_item_placement_combo.setToolTip(
+            "只影响自动归类产生的新图标；手动拖入面板时按拖动落点插入。"
+        )
         self._sync_color_swatch_states()
         return page
 

@@ -1613,6 +1613,49 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 source.resolve(),
             )
 
+    def test_handle_paths_dropped_at_inserts_at_drop_position_over_resort_all(self) -> None:
+        from desktop_tidy.domain.classification import canonical_key
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            desktop = root / "desktop"
+            desktop.mkdir()
+            files = [desktop / name for name in ("a.png", "b.png", "c.png", "new.png")]
+            for path in files:
+                path.write_text("x", encoding="utf-8")
+            a, b, c, new = [path.resolve() for path in files]
+            store = ConfigurationStore(root / "appdata" / "DesktopCleaner" / "config.json")
+            config = build_default_configuration(desktop)
+            config.new_item_placement = "resort_all"
+            config.manual_orders["tab-images"] = [
+                canonical_key(a),
+                canonical_key(b),
+                canonical_key(c),
+            ]
+            app = DesktopCleanerApplication(config, store=store)
+
+            app.handle_paths_dropped_at([new], "tab-images", before_path=b)
+            self.assertEqual(app.model.config.new_item_placement, "append_end")
+            self.assertEqual(
+                app.model.config.manual_orders["tab-images"],
+                [canonical_key(a), canonical_key(new), canonical_key(b), canonical_key(c)],
+            )
+
+            last = desktop / "last.png"
+            last.write_text("x", encoding="utf-8")
+            last = last.resolve()
+            app.handle_paths_dropped_at([last], "tab-images", before_path=None)
+            self.assertEqual(
+                app.model.config.manual_orders["tab-images"],
+                [
+                    canonical_key(a),
+                    canonical_key(new),
+                    canonical_key(b),
+                    canonical_key(c),
+                    canonical_key(last),
+                ],
+            )
+
     def test_missing_external_reference_remains_visible_for_runtime_relink(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
