@@ -97,6 +97,9 @@ class HistoryDetailPane(QFrame):
         self.meta_label = QLabel("查看布局预览和恢复影响。", self)
         self.meta_label.setObjectName("HistoryDetailMeta")
         self.meta_label.setWordWrap(True)
+        self.tags_label = QLabel("", self)
+        self.tags_label.setObjectName("HistoryDetailTags")
+        self.tags_label.setWordWrap(True)
         self.preview_label = QLabel(self)
         self.preview_label.setObjectName("HistoryDetailPreview")
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -114,12 +117,12 @@ class HistoryDetailPane(QFrame):
         layout.setSpacing(8)
         layout.addWidget(self.title_label)
         layout.addWidget(self.meta_label)
+        layout.addWidget(self.tags_label)
         layout.addWidget(self.preview_label)
         layout.addWidget(
             self.restore_button,
             alignment=Qt.AlignmentFlag.AlignLeft,
         )
-        layout.addStretch(1)
 
     def set_snapshot(
         self,
@@ -136,8 +139,9 @@ class HistoryDetailPane(QFrame):
         tabs = "、".join(preview_tab_names[:5]) or "没有可显示的标签"
         self.title_label.setText(reason_label)
         self.meta_label.setText(
-            f"{created_at}\n{group_count} 个面板 · {tab_count} 个标签\n标签：{tabs}"
+            f"{created_at}\n{group_count} 个面板 · {tab_count} 个标签"
         )
+        self.tags_label.setText(f"标签：{tabs}")
         self.preview_label.setPixmap(icon.pixmap(preview_size))
         self.restore_button.setEnabled(bool(self._snapshot_id))
 
@@ -145,6 +149,7 @@ class HistoryDetailPane(QFrame):
         self._snapshot_id = ""
         self.title_label.setText("暂无历史记录")
         self.meta_label.setText("保存面板布局后，可在这里查看并恢复。")
+        self.tags_label.clear()
         self.preview_label.clear()
         self.restore_button.setEnabled(False)
 

@@ -31,7 +31,9 @@ Desktop Cleaner 是一个 Windows 桌面入口面板与整理工具。它把桌�
 - 日志只写入本机 `%LOCALAPPDATA%\DesktopCleaner\logs\`
 - 主标签页的“最近使用”只读取 Windows Recent 快捷方式和本应用打开记录，不扫描浏览器历史或系统隐私数据库
 - 桌面接管失败时会降级为普通窗口；退出、关闭接管或下次启动恢复流程会尝试恢复 Explorer 桌面图标
-- 仓库不包含壁纸、AI、云同步、账号登录或真实文件归档功能
+- 世界时间支持选择三个城市，按北京时间对比指定日期和时刻，可复制换算结果
+- AI 用量在本机统计 Codex 的 OpenAI 会话和归档会话中的 Token，并可导入 DeepSeek 用量 CSV 或 ZIP。今日、本月使用 UTC 日期；累计覆盖本机已收录的记录
+- 在“设置 → 主标签页设置 → 布局”里可以启用这两张卡片。DeepSeek 明细需要 `utc_date,model,type,amount` 四列，支持缓存命中输入、未命中输入及输出 Token，同一份明细可重复导入
 
 ## 运行
 

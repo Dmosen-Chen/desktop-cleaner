@@ -152,6 +152,16 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             factory=_weather_module,
         ),
         DashboardModuleDefinition(
+            id="world_time", display_name="世界时间", size="wide", empty_state="对比三个城市的当地时间",
+            layout_default_w=4, layout_min_w=3, layout_default_h=2, layout_min_h=2,
+            standalone_enabled=False,
+        ),
+        DashboardModuleDefinition(
+            id="ai_usage", display_name="AI 用量", size="wide", empty_state="Codex 与 DeepSeek Token",
+            layout_default_w=4, layout_min_w=3, layout_default_h=2, layout_min_h=2,
+            standalone_enabled=False,
+        ),
+        DashboardModuleDefinition(
             id="module_manager",
             display_name="模块管理",
             size="compact",

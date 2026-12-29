@@ -15,7 +15,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, QPoint, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, Qt, QThreadPool, Signal
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
@@ -234,6 +234,12 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+        # Dashboard readers can outlive an individual test's temporary profile.
+        usage_root = Path(cls.enterClassContext(TemporaryDirectory()))
+        cls.enterClassContext(patch.dict(os.environ, {"CODEX_HOME": str(usage_root / "codex")}))
+        cls.enterClassContext(patch("desktop_tidy.widgets.ai_usage.database_path",
+                                    return_value=usage_root / "token-usage.sqlite3"))
+        cls.addClassCleanup(QThreadPool.globalInstance().waitForDone)
 
     def _wait_until(self, condition, *, timeout_ms: int = 1000) -> bool:
         deadline = time.perf_counter() + timeout_ms / 1000
@@ -1612,6 +1618,50 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 Path(payload["external_refs"][0]["canonical_path"]).resolve(),
                 source.resolve(),
             )
+
+    def test_drop_keeps_global_placement_and_only_reorders_target_tab(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            desktop = root / "desktop"
+            desktop.mkdir()
+            files = [desktop / name for name in ("a.png", "b.png", "c.png", "new.png")]
+            for path in files:
+                path.write_text("x", encoding="utf-8")
+            a, b, c, new = [path.resolve() for path in files]
+            docs = [desktop / name for name in ("one.txt", "two.txt", "three.txt")]
+            for doc in docs:
+                doc.touch()
+            store = ConfigurationStore(root / "appdata" / "DesktopCleaner" / "config.json")
+            config = build_default_configuration(desktop)
+            config.new_item_placement = "resort_all"
+            config.manual_orders["tab-images"] = [
+                canonical_key(c),
+                canonical_key(b),
+                canonical_key(a),
+            ]
+            other_order = [canonical_key(docs[1]), canonical_key(docs[0])]
+            config.manual_orders["tab-documents"] = other_order.copy()
+            app = DesktopCleanerApplication(config, store=store)
+
+            app.handle_paths_dropped_at([new], "tab-images", before_path=b)
+            self.assertEqual(
+                app.model.config.manual_orders["tab-images"],
+                [canonical_key(c), canonical_key(new), canonical_key(b), canonical_key(a)],
+            )
+
+            last = desktop / "last.png"
+            last.write_text("x", encoding="utf-8")
+            last = last.resolve()
+            app.handle_paths_dropped_at([last], "tab-images", before_path=None)
+            saved = store.load()
+            self.assertEqual(saved.new_item_placement, "resort_all")
+            self.assertEqual(saved.manual_orders["tab-documents"], other_order)
+            images = visible_entries_for_active_tab(saved, app.index, active_tab_id="tab-images")
+            arranged = arrange_entries_for_tab(saved, images, "tab-images")
+            self.assertEqual([entry.path for entry in arranged], [c, new, b, a, last])
+            documents = visible_entries_for_active_tab(saved, app.index, active_tab_id="tab-documents")
+            self.assertEqual({entry.path for entry in documents}, {doc.resolve() for doc in docs})
+            self.assertEqual(arrange_entries_for_tab(saved, documents, "tab-documents"), documents)
 
     def test_missing_external_reference_remains_visible_for_runtime_relink(self) -> None:
         with TemporaryDirectory() as tmp:

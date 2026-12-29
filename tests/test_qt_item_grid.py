@@ -10,7 +10,13 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
-from PySide6.QtGui import QContextMenuEvent, QDropEvent, QMouseEvent, QWheelEvent
+from PySide6.QtGui import (
+    QContextMenuEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QMouseEvent,
+    QWheelEvent,
+)
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -1127,14 +1133,15 @@ class ItemGridWidgetTests(unittest.TestCase):
 
             widget._item_drag_origin_tab_id = "tab-folders"
             widget.set_active_tab_id("tab-apps")
-            spy = QSignalSpy(widget.paths_dropped)
+            spy = QSignalSpy(widget.paths_dropped_at)
             widget._handle_item_drop(source.path, QPoint(12, 12), origin_tab="tab-folders")
             type(self).app.processEvents()
 
             self.assertEqual(spy.count(), 1)
-            paths, tab_id = spy.at(0)[0], spy.at(0)[1]
+            paths, tab_id, before = spy.at(0)[0], spy.at(0)[1], spy.at(0)[2]
             self.assertEqual(tab_id, "tab-apps")
             self.assertEqual([Path(p) for p in paths], [source.path.resolve()])
+            self.assertTrue(before is None or isinstance(before, Path))
 
     def test_drop_on_other_panel_grid_uses_mime_origin_tab(self) -> None:
         from PySide6.QtCore import QMimeData, QPointF
@@ -1163,14 +1170,15 @@ class ItemGridWidgetTests(unittest.TestCase):
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
             )
-            spy = QSignalSpy(target.paths_dropped)
+            spy = QSignalSpy(target.paths_dropped_at)
             target.dropEvent(event)
             type(self).app.processEvents()
 
             self.assertEqual(spy.count(), 1)
-            paths, tab_id = spy.at(0)[0], spy.at(0)[1]
+            paths, tab_id, before = spy.at(0)[0], spy.at(0)[1], spy.at(0)[2]
             self.assertEqual(tab_id, "tab-archives")
             self.assertEqual([Path(p) for p in paths], [source.resolve()])
+            self.assertTrue(before is None or isinstance(before, Path))
 
     def test_reorder_disabled_blocks_internal_reorder(self) -> None:
         widget = make_item_grid(active_tab_id="tab-images")
@@ -1187,6 +1195,99 @@ class ItemGridWidgetTests(unittest.TestCase):
 
             self.assertEqual(spy.count(), 0)
             self.assertEqual(widget.entry_paths(), [entries[0].path.resolve(), entries[1].path.resolve()])
+
+    def test_drop_onto_icon_without_modifier_reorders_without_grouping(self) -> None:
+        widget = make_item_grid(active_tab_id="tab-images")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = [IndexedItem(root / name) for name in ["a.png", "b.png", "c.png"]]
+            for entry in entries:
+                entry.path.write_text("x", encoding="utf-8")
+            widget.resize(640, 400)
+            widget.show()
+            widget.set_entries(entries)
+            type(self).app.processEvents()
+
+            target_cell = item_cell_for_path(widget, entries[0].path)
+            host_point = target_cell.mapTo(
+                widget._grid_host, target_cell.rect().center()
+            )
+            group_spy = QSignalSpy(widget.group_create_requested)
+            reorder_spy = QSignalSpy(widget.items_reordered)
+
+            widget._handle_item_drop(entries[2].path, host_point)
+            type(self).app.processEvents()
+
+            self.assertEqual(group_spy.count(), 0)
+            self.assertEqual(reorder_spy.count(), 1)
+            self.assertEqual(widget.entry_paths()[1], entries[2].path.resolve())
+
+    def test_external_url_drop_emits_paths_dropped_at_with_anchor(self) -> None:
+        widget = make_item_grid(active_tab_id="tab-images")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = [IndexedItem(root / name) for name in ["a.png", "b.png"]]
+            for entry in entries:
+                entry.path.write_text("x", encoding="utf-8")
+            dropped = root / "new.png"
+            dropped.write_text("x", encoding="utf-8")
+            widget.resize(640, 400)
+            widget.show()
+            widget.set_entries(entries)
+            type(self).app.processEvents()
+
+            target_cell = item_cell_for_path(widget, entries[0].path)
+            pos = QPointF(target_cell.mapTo(widget, target_cell.rect().topLeft()))
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(dropped))])
+            event = QDropEvent(
+                pos,
+                Qt.DropAction.CopyAction,
+                mime,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            spy = QSignalSpy(widget.paths_dropped_at)
+
+            widget.dropEvent(event)
+            type(self).app.processEvents()
+
+            self.assertEqual(spy.count(), 1)
+            paths, tab_id, before = spy.at(0)[0], spy.at(0)[1], spy.at(0)[2]
+            self.assertEqual([Path(p) for p in paths], [dropped.resolve()])
+            self.assertEqual(tab_id, "tab-images")
+            self.assertEqual(before, entries[0].path.resolve())
+
+    def test_external_url_drag_move_shows_drop_ghost(self) -> None:
+        widget = make_item_grid(active_tab_id="tab-images")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = IndexedItem(root / "a.png")
+            entry.path.write_text("x", encoding="utf-8")
+            dropped = root / "new.png"
+            dropped.write_text("x", encoding="utf-8")
+            widget.resize(640, 400)
+            widget.show()
+            widget.set_entries([entry])
+            type(self).app.processEvents()
+
+            target_cell = item_cell_for_path(widget, entry.path)
+            pos = target_cell.mapTo(widget, target_cell.rect().topLeft())
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(dropped))])
+            event = QDragMoveEvent(
+                pos,
+                Qt.DropAction.CopyAction,
+                mime,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+
+            widget.dragMoveEvent(event)
+            type(self).app.processEvents()
+
+            self.assertEqual(widget._drop_ghost_index, 0)
+            self.assertTrue(widget._drop_ghost.isVisible())
 
 
 class ItemGroupRenderingTests(unittest.TestCase):
@@ -1263,7 +1364,11 @@ class ItemGroupRenderingTests(unittest.TestCase):
             )
 
             spy = QSignalSpy(widget.group_join_requested)
-            widget._handle_item_drop(entries[0].path, host_point)
+            widget._handle_item_drop(
+                entries[0].path,
+                host_point,
+                group_modifiers=Qt.KeyboardModifier.AltModifier,
+            )
 
             self.assertEqual(spy.count(), 1)
             group_id, members = spy.at(0)[0], spy.at(0)[1]
@@ -1289,7 +1394,11 @@ class ItemGroupRenderingTests(unittest.TestCase):
             )
 
             spy = QSignalSpy(widget.group_create_requested)
-            widget._handle_item_drop(entries[2].path, host_point)
+            widget._handle_item_drop(
+                entries[2].path,
+                host_point,
+                group_modifiers=Qt.KeyboardModifier.AltModifier,
+            )
 
             self.assertEqual(spy.count(), 1)
             tab_id, members = spy.at(0)[0], spy.at(0)[1]
@@ -1317,7 +1426,11 @@ class ItemGroupRenderingTests(unittest.TestCase):
             )
 
             spy = QSignalSpy(widget.group_create_requested)
-            widget._handle_item_drop(entries[0].path, host_point)
+            widget._handle_item_drop(
+                entries[0].path,
+                host_point,
+                group_modifiers=Qt.KeyboardModifier.AltModifier,
+            )
 
             self.assertEqual(spy.count(), 1)
             _tab_id, members = spy.at(0)[0], spy.at(0)[1]
@@ -1345,7 +1458,11 @@ class ItemGroupRenderingTests(unittest.TestCase):
             )
 
             spy = QSignalSpy(widget.group_join_requested)
-            widget._handle_item_drop(entries[0].path, host_point)
+            widget._handle_item_drop(
+                entries[0].path,
+                host_point,
+                group_modifiers=Qt.KeyboardModifier.AltModifier,
+            )
 
             self.assertEqual(spy.count(), 1)
             group_id, members = spy.at(0)[0], spy.at(0)[1]

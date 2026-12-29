@@ -237,7 +237,7 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertTrue(all(not isinstance(entry, WidgetDefinition) for entry in definitions))
         self.assertEqual(
             [entry.id for entry in definitions],
-            ["recent", "schedule", "bookmarks", "calendar", "weather", "module_manager"],
+            ["recent", "schedule", "bookmarks", "calendar", "weather", "world_time", "ai_usage", "module_manager"],
         )
         self.assertEqual(definitions[0].size, "wide")
         self.assertEqual(definitions[0].preferred_span, 2)

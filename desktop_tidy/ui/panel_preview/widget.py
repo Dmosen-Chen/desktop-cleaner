@@ -12,6 +12,7 @@ from desktop_tidy.ui.panel_preview.model import PanelPreviewModel
 from desktop_tidy.ui.panel_preview.renderer import (
     PanelPreviewRenderer,
     detail_tab_preview_rects,
+    panel_area,
     safe_screen_infos,
     screen_preview_rects,
     screen_z_order,
@@ -313,8 +314,9 @@ class PanelPreviewWidget(QWidget):
         if screen_rect.isNull():
             return
         delta = point - self._drag_start
-        rx = self._drag_start_geometry.rx + (delta.x() / max(1, screen_rect.width()))
-        ry = self._drag_start_geometry.ry + (delta.y() / max(1, screen_rect.height()))
+        area = panel_area(screen_rect)
+        rx = self._drag_start_geometry.rx + (delta.x() / max(1, area.width()))
+        ry = self._drag_start_geometry.ry + (delta.y() / max(1, area.height()))
         geometry = PanelGeometry(
             max(0.0, min(1.0 - self._drag_start_geometry.rw, rx)),
             max(0.0, min(1.0 - self._drag_start_geometry.rh, ry)),

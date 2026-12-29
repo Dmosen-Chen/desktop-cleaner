@@ -110,8 +110,13 @@ def _drag_dbg(*parts: object) -> None:
     debug_drag(_DRAG_DEBUG, *parts)
 
 
+_GROUP_DROP_MODIFIER = Qt.KeyboardModifier.AltModifier
+
+
 class ItemGridWidget(QWidget):
     paths_dropped = Signal(object, str)
+    # 带落点的拖放: (paths, target_tab_id, anchor_path_before) ; anchor 为 None 表示插到末尾
+    paths_dropped_at = Signal(object, str, object)
     restore_auto_requested = Signal(object)
     item_activated = Signal(Path)
     item_selected = Signal(Path)
@@ -403,6 +408,14 @@ class ItemGridWidget(QWidget):
                     return index
         return len(self._display_slots)
 
+    def _drop_anchor_before(self, host_point: QPoint) -> Path | None:
+        """返回落点前一项的锚点路径;None 表示插到末尾。"""
+        anchors = self._slot_anchor_paths()
+        index = self._drop_target_index(host_point)
+        if index >= len(anchors):
+            return None
+        return anchors[index]
+
     def _cell_for_slot(self, slot: DisplaySlot) -> QWidget | None:
         if slot.kind == "item" and slot.entry is not None:
             return self._cells_by_path.get(slot.entry.path.resolve())
@@ -645,6 +658,7 @@ class ItemGridWidget(QWidget):
         origin_tab: str | None = None,
         drag_paths: list[Path] | None = None,
         drag_group_id: str | None = None,
+        group_modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
     ) -> None:
         if source is None or not self._reorder_enabled:
             return
@@ -653,6 +667,7 @@ class ItemGridWidget(QWidget):
         paths = [path.resolve() for path in paths]
         if source not in paths:
             paths = [source, *[path for path in paths if path != source]]
+        anchor_before = self._drop_anchor_before(host_point)
         resolved_origin = (
             origin_tab
             or self._item_drag_origin_tab_id
@@ -666,7 +681,7 @@ class ItemGridWidget(QWidget):
                 "->",
                 self._active_tab_id,
             )
-            self.paths_dropped.emit(paths, self._active_tab_id)
+            self.paths_dropped_at.emit(paths, self._active_tab_id, anchor_before)
             return
         entry_keys = {canonical_key(entry.path) for entry in self._entries}
         if not all(canonical_key(path) in entry_keys for path in paths):
@@ -676,51 +691,54 @@ class ItemGridWidget(QWidget):
                 "->",
                 self._active_tab_id,
             )
-            self.paths_dropped.emit(paths, self._active_tab_id)
+            self.paths_dropped_at.emit(paths, self._active_tab_id, anchor_before)
             return
-        # 同标签多选拖动: 排序/建组/加入组均携带完整选区。
+        # 普通拖动一律按落点插入;仅按住 Alt 拖到图标/文件夹时才建组或加入组。
+        group_drop = bool(group_modifiers & _GROUP_DROP_MODIFIER)
         folder_drag_id = drag_group_id or self._drag_from_folder_group_id
         if folder_drag_id:
             block = self._group_block(folder_drag_id)
             anchor = block.members[0] if block and block.members else source
-            folder_group = self._folder_cell_hit(host_point)
-            if folder_group is not None and folder_group != folder_drag_id:
-                self.group_join_requested.emit(folder_group, [anchor])
-                self._drag_from_folder_group_id = ""
-                return
+            if group_drop:
+                folder_group = self._folder_cell_hit(host_point)
+                if folder_group is not None and folder_group != folder_drag_id:
+                    self.group_join_requested.emit(folder_group, [anchor])
+                    self._drag_from_folder_group_id = ""
+                    return
             self._apply_internal_reorder([anchor], self._drop_target_index(host_point))
             self._drag_from_folder_group_id = ""
             return
-        folder_group = self._folder_cell_hit(host_point)
-        if folder_group is not None:
-            self.group_join_requested.emit(folder_group, paths)
-            return
-        target = self._cell_central_hit(host_point)
-        if target is not None and target.resolve() not in {path.resolve() for path in paths}:
-            target_group = self._group_of_path(target)
-            if target_group is not None:
-                self.group_join_requested.emit(target_group, paths)
-            else:
-                target_path = target.resolve()
-                members = list(
-                    dict.fromkeys(
-                        [
-                            target_path,
-                            *[path for path in paths if path.resolve() != target_path],
-                        ]
+        if group_drop:
+            folder_group = self._folder_cell_hit(host_point)
+            if folder_group is not None:
+                self.group_join_requested.emit(folder_group, paths)
+                return
+            target = self._cell_central_hit(host_point)
+            if target is not None and target.resolve() not in {path.resolve() for path in paths}:
+                target_group = self._group_of_path(target)
+                if target_group is not None:
+                    self.group_join_requested.emit(target_group, paths)
+                else:
+                    target_path = target.resolve()
+                    members = list(
+                        dict.fromkeys(
+                            [
+                                target_path,
+                                *[path for path in paths if path.resolve() != target_path],
+                            ]
+                        )
                     )
-                )
-                self.group_create_requested.emit(self._active_tab_id, members)
-            return
-        source_group = self._group_of_path(source)
-        region_group = self._region_group_at(host_point)
-        if region_group is not None:
-            if region_group != source_group:
-                self.group_join_requested.emit(region_group, paths)
-            return
-        if source_group is not None:
-            self.group_remove_requested.emit(paths)
-            return
+                    self.group_create_requested.emit(self._active_tab_id, members)
+                return
+            source_group = self._group_of_path(source)
+            region_group = self._region_group_at(host_point)
+            if region_group is not None:
+                if region_group != source_group:
+                    self.group_join_requested.emit(region_group, paths)
+                return
+            if source_group is not None:
+                self.group_remove_requested.emit(paths)
+                return
         self._apply_internal_reorder(paths, self._drop_target_index(host_point))
 
     def _folder_cell_hit(self, host_point: QPoint) -> str | None:
@@ -1007,7 +1025,7 @@ class ItemGridWidget(QWidget):
                     self._update_folder_cell_style(previous)
                 if folder_group:
                     self._update_folder_cell_style(folder_group)
-            if md.hasFormat(ITEM_MIME_TYPE) and not folder_group:
+            if not folder_group and (md.hasFormat(ITEM_MIME_TYPE) or md.hasUrls()):
                 self._update_drop_ghost(self._drop_target_index(host_point))
             else:
                 self._update_drop_ghost(None)
@@ -1029,12 +1047,13 @@ class ItemGridWidget(QWidget):
         self._update_drop_ghost(None)
         md = event.mimeData()
         _drag_dbg("dropEvent item?", md.hasFormat(ITEM_MIME_TYPE), "urls?", md.hasUrls())
+        host_point = self._grid_host.mapFrom(self, event.position().toPoint())
+        anchor_before = self._drop_anchor_before(host_point)
         if md.hasFormat(ITEM_MIME_TYPE):
             drag_paths = paths_from_item_mime(bytes(md.data(ITEM_MIME_TYPE)))
             if not drag_paths:
                 return
             source = drag_paths[0]
-            host_point = self._grid_host.mapFrom(self, event.position().toPoint())
             origin_tab = item_drag_origin_tab(md)
             self._handle_item_drop(
                 source,
@@ -1042,12 +1061,13 @@ class ItemGridWidget(QWidget):
                 origin_tab=origin_tab or None,
                 drag_paths=drag_paths,
                 drag_group_id=item_drag_group_id(md) or None,
+                group_modifiers=event.modifiers(),
             )
             event.acceptProposedAction()
             return
         paths = self.local_paths_from_urls(md.urls())
         if paths:
-            self.paths_dropped.emit(paths, self._active_tab_id)
+            self.paths_dropped_at.emit(paths, self._active_tab_id, anchor_before)
             event.acceptProposedAction()
 
     def caption_text(self, text: str, width: int) -> str:

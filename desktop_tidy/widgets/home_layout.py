@@ -24,6 +24,8 @@ RECOMMENDED_HOME_LAYOUT_V3: HomeModuleLayout = {
     "calendar": {"x": 4, "y": 2, "w": 4, "h": 2},
     "bookmarks": {"x": 0, "y": 4, "w": 2, "h": 1},
     "weather": {"x": 2, "y": 4, "w": 2, "h": 1},
+    "world_time": {"x": 0, "y": 5, "w": 4, "h": 2},
+    "ai_usage": {"x": 4, "y": 5, "w": 4, "h": 2},
     "module_manager": {"x": 4, "y": 4, "w": 2, "h": 1},
 }
 

@@ -37,11 +37,18 @@ from desktop_tidy.version import APP_VERSION
 from desktop_tidy.ui.home_bookmarks_editor import HomeBookmarksEditor
 from desktop_tidy.ui.panel_preview import PanelPreviewWidget
 from desktop_tidy.ui.home_schedule_editor import HomeScheduleEditor
-from desktop_tidy.ui.settings_window import ScreenLayoutWidget, SettingsWindow
+from desktop_tidy.ui.settings_window import (
+    S7_ACCENT,
+    S7_ON_SURFACE,
+    S7_SURFACE,
+    S7_SURFACE_ALT,
+    ScreenLayoutWidget,
+    SettingsWindow,
+)
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry as ModularWidgetRegistry
 
 _SUPPORTED_SECTIONS = ["面板", "主标签页设置", "功能面板", "分类规则"]
-_FORBIDDEN_TERMS = ("壁纸", "归档", "移动", "AI", "同步")
+_FORBIDDEN_TERMS = ("壁纸", "归档", "移动", "同步")
 
 
 _SUPPORTED_SECTIONS = _SUPPORTED_SECTIONS + ["面板历史", "诊断与恢复", "其他"]
@@ -239,7 +246,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertFalse(window.select_section("不存在的设置页"))
         self.assertEqual(window.current_section_name(), "主标签页设置")
 
-    def test_save_action_bar_stays_visible_outside_scrolling_page(self) -> None:
+    def test_save_action_bar_floats_in_bottom_right_only_when_dirty(self) -> None:
         window = self._make_window()
         self.assertTrue(window.select_section("主标签页设置"))
         window.resize(720, 480)
@@ -253,10 +260,23 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertIsNotNone(action_bar)
         self.assertIsNotNone(save_button)
         self.assertIsNotNone(home_scroll)
-        self.assertTrue(action_bar.isVisible())
-        self.assertTrue(save_button.isVisible())
+        self.assertEqual(action_bar.parent(), window)
         self.assertFalse(home_scroll.isAncestorOf(save_button))
         self.assertGreaterEqual(action_bar.height(), 48)
+        self.assertFalse(action_bar.isVisible())
+
+        original = window._desktop_path_edit.text()
+        window._desktop_path_edit.setText(original + "-changed")
+        type(self).app.processEvents()
+
+        self.assertTrue(action_bar.isVisible())
+        self.assertTrue(save_button.isVisible())
+        self.assertGreater(action_bar.x(), window.width() // 2)
+        self.assertGreater(action_bar.y(), window.height() // 2)
+
+        window._discard_pending_changes()
+        type(self).app.processEvents()
+        self.assertFalse(action_bar.isVisible())
 
     def test_wide_settings_window_constrains_the_page_content(self) -> None:
         window = self._make_window()
@@ -312,22 +332,15 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertTrue(apply_button.isEnabled())
         self.assertTrue(discard_button.isEnabled())
 
-    def test_settings_window_uses_translucent_console_shell(self) -> None:
+    def test_settings_window_uses_opaque_content_with_frameless_titlebar(self) -> None:
         window = self._make_window()
 
         self.assertEqual(window.objectName(), "DesktopCleanerSettings")
         self.assertTrue(window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
         self.assertTrue(bool(window.windowFlags() & Qt.WindowType.FramelessWindowHint))
         self.assertEqual(window.windowOpacity(), 1.0)
-        self.assertIn("rgba", window.styleSheet())
-        self.assertIn("background: rgba(9, 11, 15, 214)", window.styleSheet())
-        self.assertIn("background: rgba(30, 33, 40, 226)", window.styleSheet())
-        self.assertIn("QGroupBox", window.styleSheet())
-        self.assertIn("selection-color: #F8FAFC", window.styleSheet())
-        self.assertIn("QListWidget::item:selected", window.styleSheet())
-        self.assertIn("color: #F8FAFC", window.styleSheet())
-        self.assertIn("QWidget#SettingsTitleBar", window.styleSheet())
-        self.assertIn("SettingsTitleIcon", window.styleSheet())
+        self.assertEqual(window.grab().toImage().pixelColor(5, window.height() // 2).alpha(), 255)
+        self.assertIsNotNone(window.findChild(QLabel, "SettingsTitleIcon"))
         self.assertEqual(window._title_label.text(), "设置")
 
     def test_custom_titlebar_close_hides_settings_without_quitting(self) -> None:
@@ -460,7 +473,7 @@ class SettingsWindowTests(unittest.TestCase):
         delete_tab_spy = QSignalSpy(window.delete_item_tab_requested)
 
         self.assertNotIn("group-", window._panel_management_page_text())
-        self.assertEqual(window._management_add_button.text(), "+")
+        self.assertEqual(window._management_add_button.text(), "新建")
         self.assertEqual(window._panel_group_list.item(0).text(), "面板 1")
         self.assertIsNone(window._panel_group_list.itemWidget(window._panel_group_list.item(0)))
         self.assertEqual(
@@ -908,7 +921,10 @@ class SettingsWindowTests(unittest.TestCase):
 
     def test_widget_page_shows_preview_card_for_clock_panel(self) -> None:
         window = self._make_window()
-        clock_definition = ModularWidgetRegistry().get("clock").definition()
+        window.select_section("功能面板")
+        window.resize(1240, 840)
+        window.show()
+        type(self).app.processEvents()
 
         text = window.all_text()
 
@@ -917,16 +933,15 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertIn("网络收藏", text)
         self.assertIn("天气", text)
         self.assertNotIn("时间面板预览", text)
-        self.assertIn("#", window._clock_widget_card.styleSheet())
-        self.assertIn(clock_definition.preview_background, window._clock_widget_preview.styleSheet())
-        self.assertIn(clock_definition.preview_foreground, window._clock_widget_preview.styleSheet())
+        self.assertIn(S7_SURFACE_ALT, window._clock_widget_preview.styleSheet())
+        self.assertIn(S7_ON_SURFACE, window._clock_widget_preview.styleSheet())
         self.assertEqual(window._add_clock_panel_button.text(), "+")
+        self.assertIn(f"background: {S7_ACCENT}; color: #ffffff", window._clock_widget_card.styleSheet())
         self.assertNotIn("添加到当前面板组", text)
         self.assertGreaterEqual(window._clock_widget_card.width(), 280)
-        self.assertLessEqual(window._clock_widget_card.width(), 360)
-        self.assertEqual(window._clock_widget_card.height(), 172)
+        self.assertEqual(window._clock_widget_card.height(), 158)
         self.assertEqual(window._clock_widget_card.objectName(), "WidgetDefinitionCard")
-        self.assertIn("rgba(255, 255, 255, 30)", window._clock_widget_card.styleSheet())
+        self.assertIn(S7_SURFACE, window._clock_widget_card.styleSheet())
 
     def test_home_settings_page_writes_home_widget_settings(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")
