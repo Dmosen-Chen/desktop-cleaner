@@ -154,12 +154,10 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
         DashboardModuleDefinition(
             id="world_time", display_name="世界时间", size="wide", empty_state="对比三个城市的当地时间",
             layout_default_w=4, layout_min_w=3, layout_default_h=2, layout_min_h=2,
-            standalone_enabled=False,
         ),
         DashboardModuleDefinition(
-            id="ai_usage", display_name="AI 用量", size="wide", empty_state="Codex 与 DeepSeek Token",
+            id="ai_usage", display_name="Token 用量", size="wide", empty_state="本机 Codex 与导入的 DeepSeek 用量",
             layout_default_w=4, layout_min_w=3, layout_default_h=2, layout_min_h=2,
-            standalone_enabled=False,
         ),
         DashboardModuleDefinition(
             id="module_manager",

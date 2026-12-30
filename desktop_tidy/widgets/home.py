@@ -615,6 +615,11 @@ class HomeDashboardWidget(QWidget):
                 font-size: 10px;
                 font-weight: 700;
             }
+            QPushButton#HomeComponentsButton { padding: 3px 18px 3px 10px; }
+            QPushButton.HomeInlineButton:focus, QComboBox#UsagePeriod:focus {
+                border: 2px solid #9dd2ff;
+            }
+            QLabel.HomeReading { color: #f8fafc; }
             QLabel#HomeScheduleFocusTitle {
                 color: #fff7fb;
                 font-size: 14px;
@@ -707,8 +712,32 @@ class HomeDashboardWidget(QWidget):
             0,
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
+        components = QPushButton("主页组件", hero)
+        components.setObjectName("HomeComponentsButton")
+        components.setProperty("class", "HomeInlineButton")
+        components.setAccessibleDescription("勾选要显示在主页的组件")
+        components.setMinimumHeight(32)
+        menu = QMenu(components)
+        for definition in self._definitions.values():
+            action = menu.addAction(definition.display_name)
+            action.setData(definition.id)
+            action.setCheckable(True)
+
+        def sync_checks() -> None:
+            for action in menu.actions():
+                action.setChecked(action.data() in self._visible_modules)
+
+        menu.aboutToShow.connect(sync_checks)
+        menu.triggered.connect(lambda action: self._choose_home_component(action.data(), action.isChecked()))
+        components.setMenu(menu)
+        layout.addWidget(components)
         layout.addWidget(self._edit_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return hero
+
+    def _choose_home_component(self, module_id: str, visible: bool) -> None:
+        self.set_module_visible(module_id, visible)
+        if visible and module_id in self._module_cards_by_id:
+            self._dashboard_scroll.ensureWidgetVisible(self._module_cards_by_id[module_id], 8, 8)
 
     def _read_visible_modules(self) -> list[str]:
         configured = self._settings.get("modules")

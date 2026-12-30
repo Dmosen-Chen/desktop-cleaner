@@ -32,8 +32,43 @@ def _connect(path: Path) -> sqlite3.Connection:
             day TEXT, model TEXT, account TEXT, api_key TEXT, kind TEXT, amount INTEGER,
             PRIMARY KEY(day,model,account,api_key,kind)
         );
+        CREATE TABLE IF NOT EXISTS limits (
+            timestamp TEXT PRIMARY KEY, plan_type TEXT,
+            primary_percent REAL, primary_resets_at INTEGER, primary_window INTEGER,
+            secondary_percent REAL, secondary_resets_at INTEGER, secondary_window INTEGER,
+            credits TEXT
+        );
     """)
     return db
+
+
+def _number_or_none(value: object) -> float | int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _limit_snapshot(record: dict) -> tuple | None:
+    """Extract the account allowance snapshot that Codex writes into token_count events."""
+    limits = (record.get("payload") or {}).get("rate_limits")
+    timestamp = record.get("timestamp")
+    if not isinstance(limits, dict) or not isinstance(timestamp, str):
+        return None
+    primary = limits.get("primary") or {}
+    secondary = limits.get("secondary") or {}
+    credits = limits.get("credits") or {}
+    balance = credits.get("balance")
+    return (
+        timestamp,
+        limits.get("plan_type") or "",
+        _number_or_none(primary.get("used_percent")),
+        _number_or_none(primary.get("resets_at")),
+        _number_or_none(primary.get("window_minutes")),
+        _number_or_none(secondary.get("used_percent")),
+        _number_or_none(secondary.get("resets_at")),
+        _number_or_none(secondary.get("window_minutes")),
+        "" if balance is None else str(balance),
+    )
 
 
 def _scan_file(db: sqlite3.Connection, path: Path) -> None:
@@ -45,6 +80,7 @@ def _scan_file(db: sqlite3.Connection, path: Path) -> None:
         return
     if stat.st_size <= offset:
         offset, provider, previous, fork = 0, "", 0, False
+    latest_limit: tuple | None = None
     with path.open("rb") as stream:
         stream.seek(offset)
         while raw := stream.readline():
@@ -52,7 +88,7 @@ def _scan_file(db: sqlite3.Connection, path: Path) -> None:
                 break
             offset = stream.tell()
             # Ordinary tool output and conversation entries do not need decoding.
-            if not re.search(rb'"type"\s*:\s*"(session_meta|token_count)"', raw[:320]):
+            if not re.search(rb'"type"\s*:\s*"(session_meta|token_count)"|"rate_limits"', raw[:320]):
                 continue
             try:
                 record = json.loads(raw)
@@ -61,6 +97,10 @@ def _scan_file(db: sqlite3.Connection, path: Path) -> None:
                     provider = payload.get("model_provider") or ""
                     fork = bool(payload.get("forked_from_id"))
                     continue
+                if record["type"] == "event_msg" and "rate_limits" in payload:
+                    snapshot = _limit_snapshot(record)
+                    if snapshot is not None and (latest_limit is None or snapshot[0] >= latest_limit[0]):
+                        latest_limit = snapshot
                 if provider != "openai" or record["type"] != "event_msg" or payload.get("type") != "token_count":
                     continue
                 info = payload.get("info") or {}
@@ -82,11 +122,39 @@ def _scan_file(db: sqlite3.Connection, path: Path) -> None:
                     db.execute("INSERT OR IGNORE INTO events VALUES(?,?,?)", (event_id, day, delta))
             except (KeyError, ValueError, TypeError, AttributeError):
                 continue
+    if latest_limit is not None:
+        db.execute("INSERT OR REPLACE INTO limits VALUES(?,?,?,?,?,?,?,?,?)", latest_limit)
     db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?,?,?,?,?)",
                (name, offset, stat.st_mtime_ns, provider, previous, fork))
 
 
-def read_usage(path: Path, codex_home: Path) -> dict[str, dict[str, int]]:
+def _latest_limits(db: sqlite3.Connection) -> dict | None:
+    row = db.execute("""
+        SELECT timestamp,plan_type,
+               primary_percent,primary_resets_at,primary_window,
+               secondary_percent,secondary_resets_at,secondary_window,credits
+        FROM limits ORDER BY timestamp DESC LIMIT 1
+    """).fetchone()
+    if row is None or row[5] is None or row[6] is None:
+        return None
+    return {
+        "timestamp": row[0],
+        "plan_type": row[1],
+        "five_hour": {
+            "used_percent": row[2],
+            "resets_at": row[3],
+            "window_minutes": row[4],
+        },
+        "weekly": {
+            "used_percent": row[5],
+            "resets_at": row[6],
+            "window_minutes": row[7],
+        },
+        "credits": row[8],
+    }
+
+
+def read_usage(path: Path, codex_home: Path) -> dict:
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         for folder in ("sessions", "archived_sessions"):
@@ -104,7 +172,8 @@ def read_usage(path: Path, codex_home: Path) -> dict[str, dict[str, int]]:
                 FROM imported GROUP BY day,model,account,kind
             ) GROUP BY day
         """))
-    return {"codex": codex, "deepseek": deepseek}
+        limits = _latest_limits(db)
+    return {"codex": codex, "deepseek": deepseek, "limits": limits}
 
 
 _ALIASES = {"日期": "utc_date", "date": "utc_date", "模型": "model", "类型": "type",

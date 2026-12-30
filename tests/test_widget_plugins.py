@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 import unittest
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -20,7 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop_tidy.services.token_usage import read_usage
 from desktop_tidy.ui.widget_plugins import BuiltinWidgetRegistry, UnknownWidgetPlugin
+from desktop_tidy.widgets.ai_usage import AiUsageWidget
 from desktop_tidy.widgets.dashboard_modules import DashboardModuleDefinition
 from desktop_tidy.widgets.home import HomeDashboardWidget
 from desktop_tidy.widgets.models import WidgetDefinition, WidgetVisualPreset
@@ -116,6 +121,8 @@ class WidgetPluginTests(unittest.TestCase):
                 "home-bookmarks",
                 "home-calendar",
                 "home-weather",
+                "home-world_time",
+                "home-ai_usage",
             ],
         )
         self.assertEqual(home.id, "home")
@@ -155,6 +162,8 @@ class WidgetPluginTests(unittest.TestCase):
             "home-bookmarks",
             "home-calendar",
             "home-weather",
+            "home-world_time",
+            "home-ai_usage",
         ):
             widget = registry.get(widget_id).create_widget({})
             widget.resize(420, 320)
@@ -163,6 +172,97 @@ class WidgetPluginTests(unittest.TestCase):
 
             card = next(iter(widget._module_cards_by_id.values()))
             self.assertEqual(card.y(), 0, widget_id)
+
+    def test_home_component_menu_updates_saved_selection(self) -> None:
+        home = HomeDashboardWidget({"modules": ["calendar"], "layout_locked": True})
+        menu = home.findChild(QPushButton, "HomeComponentsButton").menu()
+        menu.aboutToShow.emit()
+        actions = {action.data(): action for action in menu.actions()}
+        self.assertTrue(actions["calendar"].isChecked())
+        saved = QSignalSpy(home.settings_changed)
+        for module_id in ("world_time", "ai_usage"):
+            self.assertFalse(actions[module_id].isChecked())
+            actions[module_id].trigger()
+            self.assertIn(module_id, home._module_cards_by_id)
+        restored = HomeDashboardWidget(saved.at(saved.count() - 1)[0])
+        menu = restored.findChild(QPushButton, "HomeComponentsButton").menu()
+        menu.aboutToShow.emit()
+        selected = [action.data() for action in menu.actions() if action.isChecked()]
+        self.assertEqual(selected, ["calendar", "world_time", "ai_usage"])
+        actions["ai_usage"].trigger()
+        self.assertEqual(saved.at(saved.count() - 1)[0]["modules"], ["calendar", "world_time"])
+        self.assertTrue(home.property("layout_locked"))
+
+    def test_usage_total_tracks_period_and_missing_import(self) -> None:
+        card = AiUsageWidget(None)
+        card._finish({"codex": {"2020-04-01": 120}, "deepseek": {}}, "")
+        card.period.setCurrentText("累计")
+        self.assertEqual(card.total.text(), "120")
+        self.assertEqual(card.values["deepseek"].text(), "待导入")
+        card._finish({"codex": {"2020-04-01": 120}, "deepseek": {"2020-04-02": 30}}, "")
+        self.assertEqual(card.total.text(), "150")
+        card.period.setCurrentText("今日")
+        self.assertEqual(card.total.text(), "0")
+
+    def test_read_usage_tracks_latest_rate_limits(self) -> None:
+        def event(ts: str, week: float, five: float, total: int) -> str:
+            return json.dumps({
+                "timestamp": ts,
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {"total_token_usage": {"total_tokens": total, "input_tokens": total - 100}},
+                    "rate_limits": {
+                        "plan_type": "plus",
+                        "primary": {"used_percent": five, "window_minutes": 300, "resets_at": 1798656807},
+                        "secondary": {"used_percent": week, "window_minutes": 10080, "resets_at": 1799243607},
+                        "credits": {"balance": "0"},
+                    },
+                },
+            }) + "\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = root / "sessions" / "2026" / "12" / "rollout-test.jsonl"
+            session.parent.mkdir(parents=True)
+            session.write_text(
+                json.dumps({"timestamp": "2026-12-30T10:00:00Z", "type": "session_meta",
+                            "payload": {"model_provider": "openai"}}) + "\n"
+                + event("2026-12-30T10:01:00Z", 10.0, 20.0, 1000)
+                + event("2026-12-30T11:00:00Z", 14.0, 87.0, 2500),
+                encoding="utf-8",
+            )
+            db = root / "usage.sqlite3"
+            first = read_usage(db, root)
+            self.assertEqual(sum(first["codex"].values()), 2500)
+            self.assertEqual(first["limits"]["timestamp"], "2026-12-30T11:00:00Z")
+            self.assertEqual(first["limits"]["plan_type"], "plus")
+            self.assertEqual(first["limits"]["weekly"]["used_percent"], 14.0)
+            self.assertEqual(first["limits"]["weekly"]["resets_at"], 1799243607)
+            self.assertEqual(first["limits"]["five_hour"]["used_percent"], 87.0)
+            again = read_usage(db, root)
+            self.assertEqual(sum(again["codex"].values()), 2500)
+            self.assertEqual(again["limits"]["timestamp"], "2026-12-30T11:00:00Z")
+
+    def test_usage_card_displays_weekly_quota_and_reset(self) -> None:
+        reset = datetime.now().replace(microsecond=0) + timedelta(days=6, hours=3)
+        card = AiUsageWidget(None)
+        card._finish({"codex": {}, "deepseek": {}, "limits": None}, "")
+        self.assertEqual(card.quota.text(), "—")
+        self.assertEqual(card.quota_reset.text(), "等待 Codex 记录")
+        card._finish({
+            "codex": {}, "deepseek": {},
+            "limits": {
+                "plan_type": "plus", "credits": "0",
+                "five_hour": {"used_percent": 13.0, "resets_at": int(reset.timestamp()) - 6 * 86400},
+                "weekly": {"used_percent": 14.0, "resets_at": int(reset.timestamp())},
+            },
+        }, "")
+        self.assertEqual(card.quota.text(), "86%")
+        self.assertEqual(card.quota_reset.text(), f"重置 {reset.strftime('%m/%d %H:%M')}")
+        self.assertIn("已用 14%", card.quota.toolTip())
+        self.assertIn("5 小时额度剩余 87%", card.quota.toolTip())
+
     def test_clock_definition_exposes_reusable_visual_metadata(self) -> None:
         registry = ModularWidgetRegistry()
 

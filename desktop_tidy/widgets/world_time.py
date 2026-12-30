@@ -1,6 +1,7 @@
 """World clocks and a date-aware meeting time comparison."""
 
 from PySide6.QtCore import QDateTime, QTime, QTimeZone, Qt, QTimer, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QHBoxLayout,
     QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
@@ -41,18 +42,23 @@ class WorldTimeWidget(QWidget):
         for _ in self.cities:
             column = QVBoxLayout()
             column.setSpacing(2)
-            name, time, day = QLabel(), QLabel(), QLabel()
+            name, time, offset, day = QLabel(), QLabel(), QLabel(), QLabel()
             name.setProperty("class", "HomeModuleBody")
-            time.setStyleSheet("font-size: 24px; font-weight: 650; color: #f9f5fb;")
+            reading = QFont(self.font())
+            reading.setPointSizeF(max(15, reading.pointSizeF() * 1.6))
+            reading.setWeight(QFont.Weight.DemiBold)
+            time.setFont(reading)
+            time.setProperty("class", "HomeReading")
+            offset.setProperty("class", "HomeModuleBody")
             day.setProperty("class", "HomeMuted")
-            for label in (name, time, day):
+            for label in (name, time, offset, day):
                 column.addWidget(label)
             clocks.addLayout(column, 1)
-            self.labels.append((name, time, day))
+            self.labels.append((name, time, offset, day))
         layout.addStretch()
         layout.addLayout(clocks)
         layout.addStretch()
-        self.compare = QPushButton("对比时间…")
+        self.compare = QPushButton("换算时间…")
         self.compare.setProperty("class", "HomeInlineButton")
         self.compare.clicked.connect(self._compare)
         layout.addWidget(self.compare, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -64,11 +70,24 @@ class WorldTimeWidget(QWidget):
     def refresh(self) -> None:
         now = QDateTime.currentDateTimeUtc()
         base = local_time(now, self.cities[0])
-        for city, (name, time, day) in zip(self.cities, self.labels):
+        for index, (city, (name, time, offset, day)) in enumerate(zip(self.cities, self.labels)):
             local = local_time(now, city)
             name.setText(city)
             time.setText(local.toString("HH:mm"))
-            day.setText(f"{local.toString('MM/dd')} · {date_label(local, base)}")
+            minutes = (local.offsetFromUtc() - base.offsetFromUtc()) // 60
+            hours, remainder = divmod(abs(minutes), 60)
+            if index == 0:
+                difference = "基准城市"
+            elif minutes == 0:
+                difference = "无时差"
+            else:
+                difference = f"{'快' if minutes > 0 else '慢'} {hours}:{remainder:02d}"
+            offset.setText(difference)
+            offset.setToolTip(f"相对{self.cities[0]}的时差（小时:分钟）")
+            relative_day = date_label(local, base)
+            day.setText(local.toString("MM/dd") if relative_day == "当天" else relative_day)
+            time.setAccessibleName(f"{city} {time.text()}，{relative_day}，{difference}")
+            day.setToolTip(local.toString("yyyy-MM-dd"))
 
     def _compare(self) -> None:
         dialog = QDialog(self)
