@@ -425,11 +425,11 @@ class ScreenLayoutWidget(QWidget):
         for screen_id, button in self._buttons.items():
             checked = screen_id == self._selected_screen_id
             button.setChecked(checked)
-            background = "#934A69" if checked else "#2F2F2F"
+            background = "#1c4c70" if checked else "#2F2F2F"
             button.setStyleSheet(
                 f"QPushButton {{ color: #ffffff; background: {background}; "
                 "border: 1px solid #555; border-radius: 8px; font-size: 28px; }"
-                "QPushButton:hover { border-color: #d7b0c2; }"
+                "QPushButton:hover { border-color: #9dd2ff; }"
             )
 
 

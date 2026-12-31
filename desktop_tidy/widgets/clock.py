@@ -9,11 +9,11 @@ from desktop_tidy.widgets.models import WidgetDefinition, WidgetVisualPreset
 
 CLOCK_VISUAL = WidgetVisualPreset(
     preset_id="quiet-clock",
-    accent_color="#d99abd",
-    background="#51344a",
-    foreground="#ffffff",
-    secondary_foreground="rgba(255,255,255,209)",
-    card_background="rgba(34,31,40,230)",
+    accent_color="#2aa8ff",
+    background="#101722",
+    foreground="#f8fafc",
+    secondary_foreground="rgba(248,250,252,184)",
+    card_background="rgba(34,38,48,235)",
     recommended_width=320,
     recommended_height=190,
     min_width=260,

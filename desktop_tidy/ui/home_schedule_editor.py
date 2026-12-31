@@ -53,8 +53,7 @@ class HomeScheduleEditorRow(QWidget):
 
         self.color_combo = QComboBox(self)
         for label, value in (
-            ("玫红", "rose"),
-            ("蓝色", "blue"),
+            ("系统蓝", "blue"),
             ("绿色", "green"),
             ("琥珀", "amber"),
             ("灰色", "slate"),
@@ -103,7 +102,7 @@ class HomeScheduleEditorRow(QWidget):
         self.start_edit.setTime(start if start.isValid() else QTime(9, 0))
         self.end_edit.setTime(end if end.isValid() else QTime(10, 0))
         self.title_edit.setText(str(payload.get("title") or ""))
-        color_index = self.color_combo.findData(str(payload.get("color") or "rose"))
+        color_index = self.color_combo.findData(str(payload.get("color") or "blue"))
         self.color_combo.setCurrentIndex(max(0, color_index))
         alert_index = self.alert_combo.findData(payload.get("alert_minutes"))
         self.alert_combo.setCurrentIndex(max(0, alert_index))
@@ -205,7 +204,7 @@ class HomeScheduleEditor(QWidget):
             "kind": kind,
             "date": date.today().isoformat(),
             "title": "",
-            "color": "rose" if kind == "event" else "slate",
+            "color": "blue" if kind == "event" else "slate",
             "alert_minutes": None,
         }
         row = self._append_row(payload)

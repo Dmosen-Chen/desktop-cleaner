@@ -11,11 +11,11 @@ from PySide6.QtWidgets import QWidget
 @dataclass(frozen=True)
 class WidgetVisualPreset:
     preset_id: str = "default"
-    accent_color: str = "#d99abd"
-    background: str = "#51344a"
-    foreground: str = "#ffe4f0"
-    secondary_foreground: str = "rgba(255,255,255,209)"
-    card_background: str = "rgba(34,31,40,230)"
+    accent_color: str = "#2aa8ff"
+    background: str = "#101722"
+    foreground: str = "#f8fafc"
+    secondary_foreground: str = "rgba(248,250,252,184)"
+    card_background: str = "rgba(34,38,48,235)"
     recommended_width: int = 320
     recommended_height: int = 190
     min_width: int = 260
@@ -37,10 +37,10 @@ class WidgetDefinition:
     min_height: int = 130
     max_width: int = 340
     max_height: int = 190
-    accent_color: str = "#d99abd"
+    accent_color: str = "#2aa8ff"
     visual_preset: str = "default"
-    preview_background: str = "#51344a"
-    preview_foreground: str = "#ffe4f0"
+    preview_background: str = "#101722"
+    preview_foreground: str = "#f8fafc"
     preview_secondary_foreground: str = "rgba(255,255,255,209)"
     visual: WidgetVisualPreset | None = None
 

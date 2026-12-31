@@ -100,8 +100,8 @@ HOME_MODULE_UNIT_HEIGHTS = {
 
 HOME_VISUAL = WidgetVisualPreset(
     preset_id="home-dashboard",
-    accent_color="#d99abd",
-    background="#17141d",
+    accent_color="#2aa8ff",
+    background="#0b1722",
     foreground="#f8fafc",
     secondary_foreground="rgba(248,250,252, 184)",
     card_background="rgba(31,35,45, 235)",
@@ -157,7 +157,7 @@ class _CalendarDayButton(QPushButton):
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#352435" if self.property("selected") else "#efb9d6"))
+            painter.setBrush(QColor("#1c4c70" if self.property("selected") else "#9dd2ff"))
             painter.drawEllipse(QPoint(self.width() // 2, self.height() - 4), 2, 2)
 
 
@@ -410,7 +410,7 @@ class HomeDashboardWidget(QWidget):
         self._module_area.setMaximumWidth(HOME_CONTENT_RECOMMENDED_WIDTH)
         self._drag_outline = QFrame(self._module_area)
         self._drag_outline.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._drag_outline.setStyleSheet("background: transparent; border: 2px dashed #efb9d6; border-radius: 10px;")
+        self._drag_outline.setStyleSheet("background: transparent; border: 2px dashed #9dd2ff; border-radius: 10px;")
         self._drag_outline.hide()
         self._module_area.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
@@ -463,28 +463,28 @@ class HomeDashboardWidget(QWidget):
             }
             QFrame.HomeModuleCard[visual_priority="primary"] {
                 background: rgba(24, 24, 32, 232);
-                border: 1px solid rgba(217, 154, 189, 56);
+                border: 1px solid rgba(42, 168, 255, 56);
             }
             QFrame.HomeModuleCard[visual_priority="secondary"] {
                 background: rgba(25, 24, 32, 207);
                 border: 1px solid rgba(255, 255, 255, 31);
             }
             QFrame.HomeModuleCard:hover {
-                border: 1px solid rgba(217, 154, 189, 92);
+                border: 1px solid rgba(42, 168, 255, 92);
             }
             QFrame.HomeModuleCard[dragging="true"] {
                 background: rgba(34, 38, 48, 245);
-                border: 1px solid rgba(217, 154, 189, 184);
+                border: 1px solid rgba(42, 168, 255, 184);
             }
             QFrame.HomeModuleCard[drop_target="true"] {
-                border: 1px solid rgba(217, 154, 189, 224);
+                border: 1px solid rgba(42, 168, 255, 224);
             }
             QFrame.HomeModuleCard[resizing="true"] {
-                border: 1px solid rgba(217, 154, 189, 224);
+                border: 1px solid rgba(42, 168, 255, 224);
                 background: rgba(34, 38, 48, 245);
             }
             QLabel#HomeHeroTime {
-                color: #fff7fb;
+                color: #f8fafc;
                 font-size: 26px;
                 font-weight: 750;
             }
@@ -538,8 +538,8 @@ class HomeDashboardWidget(QWidget):
             QPushButton#HomeLayoutLockButton:hover,
             QPushButton.HomeInlineButton:hover,
             QPushButton.HomeTextButton:hover {
-                background: rgba(217, 154, 189, 56);
-                border-color: rgba(217, 154, 189, 140);
+                background: rgba(42, 168, 255, 56);
+                border-color: rgba(42, 168, 255, 140);
             }
             QPushButton.HomeInlineButton:disabled,
             QPushButton.HomeTextButton:disabled {
@@ -548,8 +548,8 @@ class HomeDashboardWidget(QWidget):
             }
             QPushButton.HomeSegmentButton:checked {
                 color: #111318;
-                background: rgba(217, 154, 189, 220);
-                border-color: rgba(242, 196, 219, 220);
+                background: rgba(42, 168, 255, 220);
+                border-color: rgba(157, 210, 255, 220);
             }
             QPushButton.HomeModuleDragHandle {
                 color: rgba(248, 250, 252, 184);
@@ -560,12 +560,12 @@ class HomeDashboardWidget(QWidget):
             }
             QPushButton.HomeModuleDragHandle:hover {
                 color: #f8fafc;
-                background: rgba(217, 154, 189, 46);
-                border-color: rgba(217, 154, 189, 112);
+                background: rgba(42, 168, 255, 46);
+                border-color: rgba(42, 168, 255, 112);
             }
             QPushButton.HomeModuleDragHandle:pressed {
-                background: rgba(217, 154, 189, 71);
-                border-color: rgba(217, 154, 189, 184);
+                background: rgba(42, 168, 255, 71);
+                border-color: rgba(42, 168, 255, 184);
             }
             QToolButton.HomeProgramUsageIconButton {
                 color: rgba(248, 250, 252, 224);
@@ -577,14 +577,14 @@ class HomeDashboardWidget(QWidget):
             }
             QToolButton.HomeProgramUsageIconButton:hover {
                 background: rgba(255, 255, 255, 18);
-                border-color: rgba(217, 154, 189, 76);
+                border-color: rgba(42, 168, 255, 76);
             }
             QLabel.HomeScheduleTime {
                 color: rgba(248, 250, 252, 173);
                 font-size: 11px;
             }
             QLabel#HomeScheduleDateNumber {
-                color: #e8a8cc;
+                color: #9dd2ff;
                 font-size: 28px;
                 font-weight: 750;
             }
@@ -603,15 +603,15 @@ class HomeDashboardWidget(QWidget):
                 border-radius: 8px;
             }
             QFrame.HomeScheduleEventRow[schedule_status="current"] {
-                background: rgba(217, 154, 189, 31);
+                background: rgba(42, 168, 255, 31);
             }
             QFrame#HomeScheduleNextFocus {
-                background: rgba(217, 154, 189, 24);
-                border: 1px solid rgba(217, 154, 189, 61);
+                background: rgba(42, 168, 255, 24);
+                border: 1px solid rgba(42, 168, 255, 61);
                 border-radius: 9px;
             }
             QLabel#HomeScheduleFocusEyebrow {
-                color: #e8a8cc;
+                color: #9dd2ff;
                 font-size: 10px;
                 font-weight: 700;
             }
@@ -621,12 +621,12 @@ class HomeDashboardWidget(QWidget):
             }
             QLabel.HomeReading { color: #f8fafc; }
             QLabel#HomeScheduleFocusTitle {
-                color: #fff7fb;
+                color: #f8fafc;
                 font-size: 14px;
                 font-weight: 700;
             }
             QLabel#HomeScheduleFocusTime {
-                color: #fff7fb;
+                color: #f8fafc;
                 font-size: 18px;
                 font-weight: 700;
             }
@@ -639,7 +639,7 @@ class HomeDashboardWidget(QWidget):
                 border: 0;
             }
             QLabel.HomeScheduleStatus {
-                color: rgba(232, 168, 204, 224);
+                color: rgba(157, 210, 255, 224);
                 font-size: 10px;
             }
             QFrame#HomeScheduleEmptyState {
@@ -663,9 +663,9 @@ class HomeDashboardWidget(QWidget):
                 padding: 0;
             }
             QPushButton.HomeScheduleTaskCheck:hover {
-                color: #fff7fb;
-                border-color: rgba(217, 154, 189, 184);
-                background: rgba(217, 154, 189, 31);
+                color: #f8fafc;
+                border-color: rgba(42, 168, 255, 184);
+                background: rgba(42, 168, 255, 31);
             }
             QPushButton.HomeCalendarDay {
                 color: rgba(248, 250, 252, 209);
@@ -676,12 +676,12 @@ class HomeDashboardWidget(QWidget):
                 min-width: 28px;
             }
             QPushButton.HomeCalendarDay:hover {
-                background: rgba(217, 154, 189, 51);
-                border-color: rgba(217, 154, 189, 107);
+                background: rgba(42, 168, 255, 51);
+                border-color: rgba(42, 168, 255, 107);
             }
             QPushButton.HomeCalendarDay[selected="true"] {
-                color: #17141d;
-                background: #d99abd;
+                color: #0b1722;
+                background: #2aa8ff;
                 border-color: rgba(255, 255, 255, 184);
                 font-weight: 700;
             }
@@ -2758,12 +2758,12 @@ class HomeDashboardWidget(QWidget):
 
     def _schedule_color(self, color: str) -> str:
         return {
-            "rose": "#d99abd",
-            "blue": "#79a8e8",
+            "rose": "#2aa8ff",
+            "blue": "#2aa8ff",
             "green": "#79c69a",
             "amber": "#e4b76d",
             "slate": "#a6adbb",
-        }.get(color, "#d99abd")
+        }.get(color, "#2aa8ff")
 
     def _build_calendar_module(
         self,
@@ -3110,7 +3110,7 @@ class HomeDashboardWidget(QWidget):
         outline = QFrame(card)
         outline.setObjectName("HomeCalendarHighlight")
         outline.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        outline.setStyleSheet("background: transparent; border: 2px solid #efb9d6; border-radius: 7px;")
+        outline.setStyleSheet("background: transparent; border: 2px solid #9dd2ff; border-radius: 7px;")
         card.layout().activate()
         outline.setGeometry(start)
         outline.show()

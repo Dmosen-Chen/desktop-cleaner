@@ -13,7 +13,7 @@ _LEADING_TIME_RE = re.compile(
     r"(?P<hour>[0-2]?\d):(?P<minute>[0-5]\d)\s+(?P<title>.+?)\s*$"
 )
 _ALERT_MINUTES = {0, 5, 10, 30}
-DEFAULT_EVENT_COLOR = "rose"
+DEFAULT_EVENT_COLOR = "blue"
 DEFAULT_TASK_COLOR = "slate"
 
 
