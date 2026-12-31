@@ -3,84 +3,36 @@
 from __future__ import annotations
 
 import calendar
-from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Callable, Literal
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from desktop_tidy.services.program_usage import normalize_program_usage_window
 from desktop_tidy.widgets.module_settings import get_module_setting
+from desktop_tidy.widgets.widget_spec import (
+    DashboardModuleEmptyPolicy,
+    DashboardModuleFactory,
+    DashboardModuleRenderMode,
+    DashboardModuleSize,
+    SETTING_EDITOR_RUNTIME,
+    SettingField,
+    WidgetSpec,
+)
 
-DashboardModuleSize = Literal["hero", "wide", "normal", "compact"]
-DashboardModuleRenderMode = Literal["hero", "wide", "normal", "compact"]
-DashboardModuleEmptyPolicy = Literal["normal", "compact", "hidden"]
-DashboardModuleFactory = Callable[
-    [dict[str, object], "DashboardModuleDefinition", bool, DashboardModuleRenderMode],
-    QWidget,
-]
-
-
-@dataclass(frozen=True)
-class DashboardModuleDefinition:
-    """Metadata and fallback factory for a module rendered inside the Home tab."""
-
-    id: str
-    display_name: str
-    size: DashboardModuleSize
-    empty_state: str
-    priority: int = 50
-    preferred_span: int = 1
-    render_mode: DashboardModuleRenderMode = "normal"
-    empty_policy: DashboardModuleEmptyPolicy = "normal"
-    default_visible: bool = True
-    refresh_interval_seconds: int = 0
-    layout_default_w: int = 2
-    layout_default_h: int = 1
-    layout_min_w: int = 1
-    layout_max_w: int = 8
-    layout_min_h: int = 1
-    layout_max_h: int = 3
-    standalone_enabled: bool = True
-    settings_section: str = ""
-    factory: DashboardModuleFactory | None = field(default=None, repr=False, compare=False)
-
-    def create_widget(
-        self,
-        settings: dict[str, object],
-        *,
-        compact: bool = False,
-        render_mode: DashboardModuleRenderMode | None = None,
-    ) -> QWidget:
-        mode = "compact" if compact else (render_mode or self.render_mode)
-        try:
-            if self.factory is not None:
-                return self.factory(settings, self, compact, mode)
-        except Exception as exc:
-            return _module_card(
-                self,
-                [f"模块加载失败：{exc}"],
-                compact=compact,
-                render_mode=mode,
-                muted=True,
-            )
-        return _module_card(
-            self,
-            [self.empty_state],
-            compact=compact,
-            render_mode=mode,
-            muted=True,
-        )
+# Compatibility alias: specs replaced the old definition dataclass one-for-one.
+DashboardModuleDefinition = WidgetSpec
 
 
-def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
+def default_dashboard_modules() -> tuple[WidgetSpec, ...]:
     return (
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="recent",
             display_name="常用程序",
             size="wide",
             empty_state="应用运行后会按近 7 天启动次数显示排名。",
+            category="productivity",
             priority=100,
             preferred_span=2,
             render_mode="wide",
@@ -89,13 +41,34 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_default_h=2,
             layout_max_w=8,
             layout_max_h=3,
+            size_tiers={"S": (2, 1), "M": (4, 2), "L": (8, 2)},
+            default_tier="M",
+            settings_schema=(
+                SettingField(
+                    key="program_usage_window_days",
+                    label="统计范围",
+                    kind="choice",
+                    default=7,
+                    choices=(("近 7 天", 7), ("近 30 天", 30)),
+                    editor="program_usage_window",
+                    section="content",
+                    group_title="常用程序统计",
+                    help_text="按启动次数排列，仅统计有可见窗口的程序。",
+                ),
+                SettingField(key="program_usage_items", label="常用程序排名", kind="list", default=[], editor=SETTING_EDITOR_RUNTIME),
+                SettingField(key="program_usage_status", label="统计状态", kind="text", default="inactive", editor=SETTING_EDITOR_RUNTIME),
+                SettingField(key="program_usage_pinned_paths", label="置顶程序", kind="list", default=[], editor=SETTING_EDITOR_RUNTIME),
+                SettingField(key="program_usage_excluded_paths", label="排除程序", kind="list", default=[], editor=SETTING_EDITOR_RUNTIME),
+            ),
+            visual_overrides={"preview_color": "#31506d"},
             factory=_recent_module,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="schedule",
             display_name="今日日程",
             size="normal",
             empty_state="今天没有提醒。",
+            category="productivity",
             priority=80,
             preferred_span=1,
             render_mode="normal",
@@ -104,14 +77,30 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_default_h=3,
             layout_max_w=8,
             layout_max_h=3,
+            size_tiers={"S": (2, 1), "M": (4, 2), "L": (8, 3)},
+            default_tier="M",
+            settings_schema=(
+                SettingField(
+                    key="reminders",
+                    label="日程提醒",
+                    kind="list",
+                    default=[],
+                    editor="schedule_editor",
+                    section="schedule",
+                    group_title="日程提醒",
+                    max_items=20,
+                ),
+            ),
+            visual_overrides={"preview_color": "#4c6078"},
             settings_section="schedule",
             factory=_schedule_module,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="bookmarks",
             display_name="网络收藏",
             size="normal",
             empty_state="还没有收藏网页。",
+            category="productivity",
             priority=70,
             preferred_span=1,
             render_mode="normal",
@@ -120,14 +109,30 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_default_h=1,
             layout_max_w=4,
             layout_max_h=3,
+            size_tiers={"S": (2, 1), "M": (2, 2), "L": (4, 2)},
+            default_tier="S",
+            settings_schema=(
+                SettingField(
+                    key="bookmarks",
+                    label="网络收藏",
+                    kind="list",
+                    default=[],
+                    editor="bookmarks_editor",
+                    section="content",
+                    group_title="网络收藏",
+                    max_items=50,
+                ),
+            ),
+            visual_overrides={"preview_color": "#3c4b60"},
             settings_section="bookmarks",
             factory=_bookmarks_module,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="calendar",
             display_name="月历",
             size="normal",
             empty_state="显示当前月份。",
+            category="time",
             priority=60,
             preferred_span=1,
             render_mode="normal",
@@ -136,13 +141,20 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_default_h=2,
             layout_max_w=4,
             layout_max_h=3,
+            size_tiers={"S": (2, 2), "M": (4, 2), "L": (4, 3)},
+            default_tier="M",
+            settings_schema=(
+                SettingField(key="selected_date", label="选中日期", kind="text", default="", editor=SETTING_EDITOR_RUNTIME),
+            ),
+            visual_overrides={"preview_color": "#42586c"},
             factory=_calendar_module,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="weather",
             display_name="天气",
             size="normal",
             empty_state="设置城市后显示天气。",
+            category="information",
             priority=50,
             preferred_span=1,
             render_mode="normal",
@@ -151,14 +163,29 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_default_h=1,
             layout_max_w=4,
             layout_max_h=3,
+            size_tiers={"S": (2, 1), "M": (2, 2), "L": (4, 2)},
+            default_tier="S",
+            settings_schema=(
+                SettingField(
+                    key="weather",
+                    label="天气",
+                    kind="dict",
+                    default={},
+                    editor="weather_form",
+                    section="content",
+                    group_title="天气",
+                ),
+            ),
+            visual_overrides={"preview_color": "#344a62"},
             settings_section="weather",
             factory=_weather_module,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="world_time",
             display_name="世界时间",
             size="wide",
             empty_state="对比三个城市的当地时间",
+            category="time",
             priority=50,
             preferred_span=2,
             render_mode="wide",
@@ -170,13 +197,17 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_max_w=8,
             layout_min_h=2,
             layout_max_h=3,
+            size_tiers={"S": (3, 2), "M": (4, 2), "L": (8, 2)},
+            default_tier="M",
+            visual_overrides={"preview_color": "#3a5266"},
             standalone_enabled=True,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="ai_usage",
             display_name="Token 用量",
             size="wide",
             empty_state="本机 Codex 与导入的 DeepSeek 用量",
+            category="information",
             priority=50,
             preferred_span=2,
             render_mode="wide",
@@ -188,13 +219,17 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_max_w=8,
             layout_min_h=2,
             layout_max_h=3,
+            size_tiers={"S": (3, 2), "M": (4, 2), "L": (8, 2)},
+            default_tier="M",
+            visual_overrides={"preview_color": "#3d4f66"},
             standalone_enabled=True,
         ),
-        DashboardModuleDefinition(
+        WidgetSpec(
             id="module_manager",
             display_name="模块管理",
             size="compact",
             empty_state="管理首页模块显示和顺序。",
+            category="system",
             priority=30,
             preferred_span=1,
             render_mode="compact",
@@ -206,6 +241,7 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             layout_max_h=2,
             standalone_enabled=False,
             settings_section="modules",
+            visual_overrides={"preview_color": "#3a4555"},
             factory=_module_manager_module,
         ),
     )

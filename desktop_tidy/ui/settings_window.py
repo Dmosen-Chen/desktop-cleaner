@@ -86,10 +86,16 @@ from desktop_tidy.widgets.module_settings import (
     set_module_setting,
 )
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry
+from desktop_tidy.widgets.widget_spec import (
+    SETTING_EDITOR_RUNTIME,
+    SettingField,
+    spec_schema_fields,
+)
 from desktop_tidy.widgets.home_layout import (
     HOME_LAYOUT_PRESET_VERSION,
     HomeLayoutSpec,
     build_recommended_home_layout,
+    layout_specs_from_widgets,
     normalize_home_module_layout,
 )
 
@@ -783,14 +789,7 @@ class _CurrentPageStack(QStackedWidget):
 class HomeLayoutPreviewWidget(QWidget):
     """Small, read-only preview of the normalized eight-column Home layout."""
 
-    _COLORS = {
-        "recent": "#31506d",
-        "schedule": "#4c6078",
-        "bookmarks": "#3c4b60",
-        "calendar": "#42586c",
-        "weather": "#344a62",
-        "module_manager": "#3a4555",
-    }
+    _FALLBACK_COLOR = "#42586c"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -803,12 +802,14 @@ class HomeLayoutPreviewWidget(QWidget):
         self._module_layout: dict[str, dict[str, int]] = {}
         self._visible_modules: list[str] = []
         self._display_names: dict[str, str] = {}
+        self._colors: dict[str, str] = {}
 
     def set_state(
         self,
         module_layout: dict[str, dict[str, int]],
         visible_modules: list[str],
         display_names: dict[str, str],
+        colors: dict[str, str] | None = None,
     ) -> None:
         normalized: dict[str, dict[str, int]] = {}
         for module_id, value in module_layout.items():
@@ -828,6 +829,8 @@ class HomeLayoutPreviewWidget(QWidget):
             if module_id in self._module_layout
         ]
         self._display_names = dict(display_names)
+        if colors is not None:
+            self._colors = dict(colors)
         self.update()
 
     def layout_snapshot(self) -> dict[str, dict[str, int]]:
@@ -882,7 +885,7 @@ class HomeLayoutPreviewWidget(QWidget):
             width = int(value["w"] * cell_width + (value["w"] - 1) * gap)
             height = int(value["h"] * cell_height + (value["h"] - 1) * gap)
             module_rect = QRect(x, y, max(1, width), max(1, height))
-            color = QColor(self._COLORS.get(module_id, "#42586c"))
+            color = QColor(self._colors.get(module_id, self._FALLBACK_COLOR))
             color.setAlpha(210)
             painter.setBrush(color)
             painter.setPen(QPen(QColor(90, 127, 161, 160), 1))
@@ -2003,97 +2006,12 @@ class SettingsWindow(QWidget):
         modules_layout.addWidget(reset_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(modules_group)
 
-        usage_group = QGroupBox("常用程序统计", page)
-        usage_layout = QHBoxLayout(usage_group)
-        usage_layout.addWidget(QLabel("按启动次数排列，仅统计有可见窗口的程序。", usage_group), 1)
-        self._home_program_usage_window_combo = QComboBox(usage_group)
-        self._home_program_usage_window_combo.setObjectName(
-            "HomeProgramUsageWindowCombo"
-        )
-        self._home_program_usage_window_combo.addItem("近 7 天", 7)
-        self._home_program_usage_window_combo.addItem("近 30 天", 30)
-        usage_layout.addWidget(self._home_program_usage_window_combo)
-        clear_usage_button = QPushButton("清除统计", usage_group)
-        clear_usage_button.setObjectName("HomeProgramUsageClearButton")
-        clear_usage_button.clicked.connect(self._confirm_clear_program_usage)
-        usage_layout.addWidget(clear_usage_button)
-        layout.addWidget(usage_group)
-
-        content_group = QGroupBox("模块内容", page)
-        content_layout = QVBoxLayout(content_group)
-        content_layout.addWidget(QLabel("日程提醒", content_group))
-        self._home_schedule_editor = HomeScheduleEditor(content_group)
-        content_layout.addWidget(self._home_schedule_editor)
-
-        content_layout.addWidget(QLabel("网络收藏", content_group))
-        self._home_bookmarks_editor = HomeBookmarksEditor(content_group)
-        content_layout.addWidget(self._home_bookmarks_editor)
-
-        weather_form = QFormLayout()
-        self._home_weather_city_input = QLineEdit(content_group)
-        self._home_weather_city_input.setObjectName("HomeSettingsWeatherCityInput")
-        self._home_weather_city_input.setPlaceholderText("\u8f93\u5165\u4e2d\u6587\u6216\u82f1\u6587\u57ce\u5e02\u540d")
-        self._home_weather_search_button = QPushButton("\u641c\u7d22", content_group)
-        self._home_weather_search_button.setObjectName("HomeSettingsWeatherSearchButton")
-        weather_search_row = QHBoxLayout()
-        weather_search_row.setContentsMargins(0, 0, 0, 0)
-        weather_search_row.addWidget(self._home_weather_city_input, 1)
-        weather_search_row.addWidget(self._home_weather_search_button)
-        weather_form.addRow("\u5929\u6c14\u57ce\u5e02", weather_search_row)
-
-        self._home_weather_location_combo = QComboBox(content_group)
-        self._home_weather_location_combo.setObjectName("HomeSettingsWeatherLocationCombo")
-        self._home_weather_location_combo.addItem("\u8bf7\u5148\u641c\u7d22\u5e76\u9009\u62e9\u57ce\u5e02", None)
-        self._home_weather_location_combo.setEnabled(False)
-        weather_form.addRow("\u641c\u7d22\u7ed3\u679c", self._home_weather_location_combo)
-
-        self._home_weather_summary_input = QLineEdit(content_group)
-        self._home_weather_summary_input.setObjectName("HomeSettingsWeatherSummaryInput")
-        self._home_weather_summary_input.setReadOnly(True)
-        weather_form.addRow("\u5f53\u524d\u5929\u6c14", self._home_weather_summary_input)
-        content_layout.addLayout(weather_form)
-
-        self._home_weather_search_status = QLabel(
-            "\u641c\u7d22\u540e\u9009\u62e9\u51c6\u786e\u7684\u57ce\u5e02\u3002",
-            content_group,
-        )
-        self._home_weather_search_status.setObjectName("HomeSettingsWeatherSearchStatus")
-        self._home_weather_search_status.setWordWrap(True)
-        content_layout.addWidget(self._home_weather_search_status)
-        attribution = QLabel(
-            "\u5929\u6c14\u6570\u636e\uff1aOpen-Meteo\uff1b\u641c\u7d22\u6570\u636e \u00a9 OpenStreetMap contributors",
-            content_group,
-        )
-        attribution.setObjectName("HomeSettingsWeatherAttribution")
-        attribution.setWordWrap(True)
-        content_layout.addWidget(attribution)
-
-        self._home_weather_search_button.clicked.connect(
-            self._request_home_weather_search
-        )
-        self._home_weather_city_input.returnPressed.connect(
-            self._request_home_weather_search
-        )
-        self._home_weather_city_input.textEdited.connect(
-            self._on_home_weather_city_edited
-        )
-        self._home_weather_location_combo.currentIndexChanged.connect(
-            self._on_home_weather_location_selected
-        )
-        layout.addWidget(content_group)
-        layout.removeWidget(modules_group)
-        layout.removeWidget(usage_group)
-        layout.removeWidget(content_group)
-
-        content_layout.removeWidget(self._home_schedule_editor)
-        for child in content_group.children():
-            if (
-                isinstance(child, QLabel)
-                and child.text() == "\u65e5\u7a0b\u63d0\u9192"
-            ):
-                child.hide()
-                break
-        content_group.setTitle("\u6536\u85cf\u4e0e\u5929\u6c14")
+        self._home_module_specs = {
+            entry.id: entry for entry in registry.home_plugin().module_definitions()
+        }
+        self._home_schema_widgets: dict[tuple[str, str], QWidget] = {}
+        self._home_schema_readers: dict[tuple[str, str], object] = {}
+        self._home_schema_setters: dict[tuple[str, str], object] = {}
 
         section_nav = QHBoxLayout()
         section_nav.setContentsMargins(0, 0, 0, 0)
@@ -2144,24 +2062,9 @@ class SettingsWindow(QWidget):
         layout_page_layout.addWidget(modules_group)
         layout_page_layout.addStretch(1)
 
-        schedule_page = QWidget(self._home_settings_section_stack)
-        schedule_page.setObjectName("HomeSettingsScheduleSection")
-        schedule_page_layout = QVBoxLayout(schedule_page)
-        schedule_page_layout.setContentsMargins(0, 0, 0, 0)
-        schedule_group = QGroupBox("\u65e5\u7a0b\u63d0\u9192", schedule_page)
-        schedule_layout = QVBoxLayout(schedule_group)
-        schedule_layout.addWidget(self._home_schedule_editor)
-        schedule_page_layout.addWidget(schedule_group)
-        schedule_page_layout.addStretch(1)
-
-        content_page = QWidget(self._home_settings_section_stack)
-        content_page.setObjectName("HomeSettingsContentSection")
-        content_page_layout = QVBoxLayout(content_page)
-        content_page_layout.setContentsMargins(0, 0, 0, 0)
-        content_page_layout.setSpacing(10)
-        content_page_layout.addWidget(usage_group)
-        content_page_layout.addWidget(content_group)
-        content_page_layout.addStretch(1)
+        module_specs = registry.home_plugin().module_definitions()
+        schedule_page = self._build_home_schema_section("schedule", module_specs)
+        content_page = self._build_home_schema_section("content", module_specs)
 
         self._home_settings_section_stack.addWidget(layout_page)
         self._home_settings_section_stack.addWidget(schedule_page)
@@ -2171,7 +2074,7 @@ class SettingsWindow(QWidget):
 
         self._home_module_display_names = {
             definition.id: definition.display_name
-            for definition in registry.home_plugin().module_definitions()
+            for definition in module_specs
         }
         for controls in self._home_module_controls.values():
             toggle, width_spin, height_spin, _up_button, _down_button = controls
@@ -2185,6 +2088,265 @@ class SettingsWindow(QWidget):
             page,
             object_name="HomeSettingsPageScroll",
         )
+
+    # -- schema-driven Home module data forms -----------------------------
+    def _build_home_schema_section(
+        self,
+        section_id: str,
+        specs: object,
+    ) -> QWidget:
+        """Render every module data field declared for one settings section."""
+        page = QWidget(self._home_settings_section_stack)
+        page.setObjectName(
+            {
+                "schedule": "HomeSettingsScheduleSection",
+                "content": "HomeSettingsContentSection",
+            }.get(section_id, "HomeSettingsContentSection")
+        )
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(10)
+        grouped: dict[str, list[SettingField]] = {}
+        for module_id, field in spec_schema_fields(specs, section=section_id):
+            if field.editor == SETTING_EDITOR_RUNTIME:
+                continue
+            grouped.setdefault(module_id, []).append(field)
+        for module_id, fields in grouped.items():
+            group = self._build_home_schema_group(module_id, fields, page)
+            if group is not None:
+                page_layout.addWidget(group)
+        page_layout.addStretch(1)
+        return page
+
+    def _build_home_schema_group(
+        self,
+        module_id: str,
+        fields: list[SettingField],
+        parent: QWidget,
+    ) -> QGroupBox | None:
+        spec = self._home_module_specs.get(module_id)
+        title = next((entry.group_title for entry in fields if entry.group_title), "")
+        if not title:
+            title = spec.display_name if spec is not None else module_id
+        group = QGroupBox(title, parent)
+        group_layout = QVBoxLayout(group)
+        rendered = 0
+        for field in fields:
+            editor = self._create_home_field_editor(module_id, field, group)
+            if editor is not None:
+                group_layout.addWidget(editor)
+                rendered += 1
+        if rendered == 0:
+            group.deleteLater()
+            return None
+        return group
+
+    def _create_home_field_editor(
+        self,
+        module_id: str,
+        field: SettingField,
+        parent: QWidget,
+    ) -> QWidget | None:
+        builders = {
+            "program_usage_window": self._build_program_usage_field,
+            "schedule_editor": self._build_schedule_field,
+            "bookmarks_editor": self._build_bookmarks_field,
+            "weather_form": self._build_weather_field,
+        }
+        builder = builders.get(field.editor)
+        if builder is not None:
+            return builder(module_id, field, parent)
+        return self._build_generic_home_field(module_id, field, parent)
+
+    def _build_program_usage_field(
+        self,
+        module_id: str,
+        field: SettingField,
+        parent: QWidget,
+    ) -> QWidget:
+        row = QWidget(parent)
+        row.setObjectName(f"HomeSchemaEditor-{module_id}-{field.key}")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        caption = QLabel(field.help_text or field.label, row)
+        caption.setWordWrap(True)
+        row_layout.addWidget(caption, 1)
+        combo = QComboBox(row)
+        combo.setObjectName(
+            "HomeProgramUsageWindowCombo"
+            if field.key == "program_usage_window_days"
+            else f"HomeSchemaField-{module_id}-{field.key}"
+        )
+        for text, value in field.choices:
+            combo.addItem(text, value)
+        row_layout.addWidget(combo)
+        if field.key == "program_usage_window_days":
+            self._home_program_usage_window_combo = combo
+            clear_button = QPushButton("清除统计", row)
+            clear_button.setObjectName("HomeProgramUsageClearButton")
+            clear_button.clicked.connect(self._confirm_clear_program_usage)
+            row_layout.addWidget(clear_button)
+        return row
+
+    def _build_schedule_field(
+        self,
+        _module_id: str,
+        _field: SettingField,
+        parent: QWidget,
+    ) -> QWidget:
+        editor = HomeScheduleEditor(parent)
+        self._home_schedule_editor = editor
+        return editor
+
+    def _build_bookmarks_field(
+        self,
+        _module_id: str,
+        _field: SettingField,
+        parent: QWidget,
+    ) -> QWidget:
+        editor = HomeBookmarksEditor(parent)
+        self._home_bookmarks_editor = editor
+        return editor
+
+    def _build_weather_field(
+        self,
+        _module_id: str,
+        _field: SettingField,
+        parent: QWidget,
+    ) -> QWidget:
+        container = QWidget(parent)
+        container.setObjectName("HomeWeatherEditor")
+        container_layout = QVBoxLayout(container)
+        container_layout.setContentsMargins(0, 0, 0, 0)
+        container_layout.setSpacing(8)
+
+        weather_form = QFormLayout()
+        self._home_weather_city_input = QLineEdit(container)
+        self._home_weather_city_input.setObjectName("HomeSettingsWeatherCityInput")
+        self._home_weather_city_input.setPlaceholderText("\u8f93\u5165\u4e2d\u6587\u6216\u82f1\u6587\u57ce\u5e02\u540d")
+        self._home_weather_search_button = QPushButton("\u641c\u7d22", container)
+        self._home_weather_search_button.setObjectName("HomeSettingsWeatherSearchButton")
+        weather_search_row = QHBoxLayout()
+        weather_search_row.setContentsMargins(0, 0, 0, 0)
+        weather_search_row.addWidget(self._home_weather_city_input, 1)
+        weather_search_row.addWidget(self._home_weather_search_button)
+        weather_form.addRow("\u5929\u6c14\u57ce\u5e02", weather_search_row)
+
+        self._home_weather_location_combo = QComboBox(container)
+        self._home_weather_location_combo.setObjectName("HomeSettingsWeatherLocationCombo")
+        self._home_weather_location_combo.addItem("\u8bf7\u5148\u641c\u7d22\u5e76\u9009\u62e9\u57ce\u5e02", None)
+        self._home_weather_location_combo.setEnabled(False)
+        weather_form.addRow("\u641c\u7d22\u7ed3\u679c", self._home_weather_location_combo)
+
+        self._home_weather_summary_input = QLineEdit(container)
+        self._home_weather_summary_input.setObjectName("HomeSettingsWeatherSummaryInput")
+        self._home_weather_summary_input.setReadOnly(True)
+        weather_form.addRow("\u5f53\u524d\u5929\u6c14", self._home_weather_summary_input)
+        container_layout.addLayout(weather_form)
+
+        self._home_weather_search_status = QLabel(
+            "\u641c\u7d22\u540e\u9009\u62e9\u51c6\u786e\u7684\u57ce\u5e02\u3002",
+            container,
+        )
+        self._home_weather_search_status.setObjectName("HomeSettingsWeatherSearchStatus")
+        self._home_weather_search_status.setWordWrap(True)
+        container_layout.addWidget(self._home_weather_search_status)
+        attribution = QLabel(
+            "\u5929\u6c14\u6570\u636e\uff1aOpen-Meteo\uff1b\u641c\u7d22\u6570\u636e \u00a9 OpenStreetMap contributors",
+            container,
+        )
+        attribution.setObjectName("HomeSettingsWeatherAttribution")
+        attribution.setWordWrap(True)
+        container_layout.addWidget(attribution)
+
+        self._home_weather_search_button.clicked.connect(
+            self._request_home_weather_search
+        )
+        self._home_weather_city_input.returnPressed.connect(
+            self._request_home_weather_search
+        )
+        self._home_weather_city_input.textEdited.connect(
+            self._on_home_weather_city_edited
+        )
+        self._home_weather_location_combo.currentIndexChanged.connect(
+            self._on_home_weather_location_selected
+        )
+        return container
+
+    def _build_generic_home_field(
+        self,
+        module_id: str,
+        field: SettingField,
+        parent: QWidget,
+    ) -> QWidget | None:
+        """Auto-generate an editor for a plain declared field (no custom editor)."""
+        key = (module_id, field.key)
+        object_name = f"HomeSchemaField-{module_id}-{field.key}"
+        if field.kind == "bool":
+            checkbox = QCheckBox(field.label, parent)
+            checkbox.setObjectName(object_name)
+            checkbox.toggled.connect(self._mark_dirty)
+            self._home_schema_widgets[key] = checkbox
+            self._home_schema_readers[key] = checkbox.isChecked
+            self._home_schema_setters[key] = checkbox.setChecked
+            return checkbox
+
+        if field.kind not in {"int", "choice", "text"}:
+            return None
+        row = QWidget(parent)
+        row.setObjectName(f"HomeSchemaEditor-{module_id}-{field.key}")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        caption = QLabel(field.help_text or field.label, row)
+        caption.setWordWrap(True)
+        row_layout.addWidget(caption, 1)
+        if field.kind == "int":
+            control = QSpinBox(row)
+            control.setObjectName(object_name)
+            control.setRange(field.minimum, field.maximum)
+            self._home_schema_readers[key] = control.value
+            self._home_schema_setters[key] = control.setValue
+        elif field.kind == "choice":
+            control = QComboBox(row)
+            control.setObjectName(object_name)
+            for text, value in field.choices:
+                control.addItem(text, value)
+            self._home_schema_readers[key] = control.currentData
+            self._home_schema_setters[key] = control.setCurrentIndex
+            control.setProperty("schema_choices", True)
+        else:
+            control = QLineEdit(row)
+            control.setObjectName(object_name)
+            self._home_schema_readers[key] = control.text
+            self._home_schema_setters[key] = control.setText
+        control.setMinimumWidth(140)
+        row_layout.addWidget(control)
+        self._home_schema_widgets[key] = control
+        return row
+
+    def _sync_home_schema_fields(self, settings: dict[str, object]) -> None:
+        for (module_id, key), setter in getattr(self, "_home_schema_setters", {}).items():
+            spec = getattr(self, "_home_module_specs", {}).get(module_id)
+            field = spec.setting(key) if spec is not None else None
+            if field is None:
+                continue
+            value = field.coerce(
+                get_module_setting(settings, module_id, key, default=field.default)
+            )
+            widget = self._home_schema_widgets.get((module_id, key))
+            if field.kind == "choice" and widget is not None and isinstance(widget, QComboBox):
+                index = widget.findData(value)
+                setter(max(0, index))
+            else:
+                setter(value)
+
+    def _write_home_schema_fields(self, settings: dict[str, object]) -> None:
+        for (module_id, key), reader in getattr(self, "_home_schema_readers", {}).items():
+            spec = getattr(self, "_home_module_specs", {}).get(module_id)
+            field = spec.setting(key) if spec is not None else None
+            if field is None:
+                continue
+            set_module_setting(settings, module_id, key, field.coerce(reader()))
 
     def _scrollable_settings_page(
         self,
@@ -2361,19 +2523,18 @@ class SettingsWindow(QWidget):
             return (2, 1)
         return (spec.default_w, spec.default_h)
 
+    def _home_preview_colors(self) -> dict[str, str]:
+        registry = BuiltinWidgetRegistry()
+        colors: dict[str, str] = {}
+        for definition in registry.home_plugin().module_definitions():
+            value = definition.visual_overrides.get("preview_color")
+            if value:
+                colors[definition.id] = str(value)
+        return colors
+
     def _home_layout_specs(self) -> dict[str, HomeLayoutSpec]:
         registry = BuiltinWidgetRegistry()
-        return {
-            definition.id: HomeLayoutSpec(
-                default_w=definition.layout_default_w,
-                default_h=definition.layout_default_h,
-                min_w=definition.layout_min_w,
-                max_w=definition.layout_max_w,
-                min_h=definition.layout_min_h,
-                max_h=definition.layout_max_h,
-            )
-            for definition in registry.home_plugin().module_definitions()
-        }
+        return layout_specs_from_widgets(registry.home_plugin().module_definitions())
 
     def _home_span_value(
         self,
@@ -2431,6 +2592,7 @@ class SettingsWindow(QWidget):
             width_spin.setValue(width)
             height_spin.setValue(height)
         self._sync_home_order_buttons()
+        self._sync_home_schema_fields(settings)
         usage_days = 30 if get_module_setting(settings, "recent", "program_usage_window_days") == 30 else 7
         usage_index = self._home_program_usage_window_combo.findData(usage_days)
         self._home_program_usage_window_combo.setCurrentIndex(max(0, usage_index))
@@ -2549,6 +2711,7 @@ class SettingsWindow(QWidget):
             normalized,
             visible_modules,
             self._home_module_display_names,
+            self._home_preview_colors(),
         )
 
     def _move_home_settings_module(self, module_id: str, delta: int) -> None:
@@ -3510,6 +3673,7 @@ class SettingsWindow(QWidget):
 
         settings["module_settings"] = modules
         normalize_home_settings(settings)
+        self._write_home_schema_fields(settings)
         tab.widget_settings = settings
 
     def _apply_editor_values_to_configuration(self, config: Configuration) -> None:

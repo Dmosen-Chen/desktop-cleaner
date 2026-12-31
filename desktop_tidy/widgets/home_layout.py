@@ -40,6 +40,21 @@ class HomeLayoutSpec:
     max_h: int = HOME_MODULE_MAX_HEIGHT_UNITS
 
 
+def layout_specs_from_widgets(specs: Any) -> dict[str, HomeLayoutSpec]:
+    """Derive layout bounds for every module directly from its widget spec."""
+    return {
+        entry.id: HomeLayoutSpec(
+            default_w=entry.layout_default_w,
+            default_h=entry.layout_default_h,
+            min_w=entry.layout_min_w,
+            max_w=entry.layout_max_w,
+            min_h=entry.layout_min_h,
+            max_h=entry.layout_max_h,
+        )
+        for entry in specs
+    }
+
+
 def _int_value(value: object, fallback: int) -> int:
     try:
         return int(value)

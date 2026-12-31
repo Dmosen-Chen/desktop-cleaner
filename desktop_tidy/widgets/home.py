@@ -51,6 +51,7 @@ from desktop_tidy.widgets.module_settings import (
 from desktop_tidy.widgets.home_layout import (
     HomeLayoutSpec,
     HomeModuleLayout,
+    layout_specs_from_widgets,
     build_recommended_home_layout,
     HOME_LAYOUT_PRESET_VERSION,
     migrate_home_layout_preset,
@@ -746,17 +747,7 @@ class HomeDashboardWidget(QWidget):
         ]
 
     def _home_layout_specs(self) -> dict[str, HomeLayoutSpec]:
-        return {
-            module_id: HomeLayoutSpec(
-                default_w=definition.layout_default_w,
-                default_h=definition.layout_default_h,
-                min_w=definition.layout_min_w,
-                max_w=definition.layout_max_w,
-                min_h=definition.layout_min_h,
-                max_h=definition.layout_max_h,
-            )
-            for module_id, definition in self._definitions.items()
-        }
+        return layout_specs_from_widgets(self._definitions.values())
 
     def _read_module_spans(self) -> dict[str, dict[str, int]]:
         return {
@@ -3474,17 +3465,7 @@ class HomeWidgetPlugin:
         modules = [
             entry.id for entry in self.module_definitions() if entry.default_visible
         ]
-        specs = {
-            entry.id: HomeLayoutSpec(
-                default_w=entry.layout_default_w,
-                default_h=entry.layout_default_h,
-                min_w=entry.layout_min_w,
-                max_w=entry.layout_max_w,
-                min_h=entry.layout_min_h,
-                max_h=entry.layout_max_h,
-            )
-            for entry in self.module_definitions()
-        }
+        specs = layout_specs_from_widgets(self.module_definitions())
         return {
             "modules": modules,
             "module_layout": build_recommended_home_layout(modules, specs),
