@@ -443,7 +443,7 @@ def _validate_desktop_path_value(path: str) -> None:
 def validate_configuration_payload(
     payload: dict[str, Any],
     *,
-    expected_schema_version: int = 5,
+    expected_schema_version: int = 6,
 ) -> None:
     """Validate the persisted schema shape before any tolerant conversion."""
     if (
@@ -585,7 +585,7 @@ def _validate_geometry(group: PanelGroup) -> None:
 def validate_configuration(
     config: Configuration,
     *,
-    expected_schema_version: int = 5,
+    expected_schema_version: int = 6,
 ) -> None:
     """Validate the references and normalized values required by the current schema."""
     if config.schema_version != expected_schema_version:

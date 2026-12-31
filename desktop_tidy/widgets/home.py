@@ -40,6 +40,14 @@ from desktop_tidy.widgets.dashboard_modules import (
     default_dashboard_modules,
 )
 from desktop_tidy.widgets.home_schedule import normalize_schedule_entries, split_schedule_for_date
+from desktop_tidy.widgets.module_settings import (
+    LEGACY_TOPLEVEL_MODULE_KEYS,
+    get_module_payload,
+    get_module_setting,
+    has_module_setting,
+    normalize_home_settings,
+    set_module_setting,
+)
 from desktop_tidy.widgets.home_layout import (
     HomeLayoutSpec,
     HomeModuleLayout,
@@ -84,19 +92,6 @@ HOME_MODULE_HEIGHT_UNIT = 96
 HOME_MODULE_MIN_HEIGHT = 132
 HOME_HERO_HEIGHT = 60
 HOME_GRID_MAX_ROWS = 6
-HOME_MODULE_UNIT_SPANS = {
-    "recent": 3,
-    "calendar": 3,
-    "schedule": 2,
-    "bookmarks": 2,
-    "weather": 2,
-    "module_manager": 2,
-}
-HOME_MODULE_UNIT_HEIGHTS = {
-    "recent": 2,
-    "schedule": 2,
-    "calendar": 2,
-}
 
 HOME_VISUAL = WidgetVisualPreset(
     preset_id="home-dashboard",
@@ -268,6 +263,7 @@ class HomeDashboardWidget(QWidget):
     ) -> None:
         super().__init__(parent)
         self._settings = dict(settings)
+        normalize_home_settings(self._settings)
         self._standalone = bool(standalone)
         self._item_visual_provider = item_visual_provider or ItemVisualProvider()
         if module_definitions is None:
@@ -1894,27 +1890,37 @@ class HomeDashboardWidget(QWidget):
             "program_usage_excluded_paths",
         )
         refresh = set()
-        if any(self._settings.get(key) != settings.get(key) for key in runtime_keys):
+        if any(
+            get_module_setting(self._settings, "recent", key)
+            != get_module_setting(settings, "recent", key)
+            for key in runtime_keys
+        ):
             refresh.add("recent")
         for key in runtime_keys:
-            if key in settings:
-                self._settings[key] = settings[key]
+            if has_module_setting(settings, "recent", key):
+                set_module_setting(
+                    self._settings,
+                    "recent",
+                    key,
+                    get_module_setting(settings, "recent", key),
+                )
             else:
-                self._settings.pop(key, None)
+                modules = self._settings.get("module_settings")
+                if isinstance(modules, dict) and isinstance(modules.get("recent"), dict):
+                    payload = dict(modules["recent"])
+                    payload.pop(key, None)
+                    updated = dict(modules)
+                    updated["recent"] = payload
+                    self._settings["module_settings"] = updated
 
         self._reduced_motion = bool(settings.get("reduced_motion", self._reduced_motion))
         self.setProperty("reduced_motion", self._reduced_motion)
-        incoming = settings.get("module_settings", {})
         for module_id, key in (("calendar", "selected_date"), ("schedule", "reminders"),
                                ("bookmarks", "bookmarks"), ("weather", "weather")):
-            payload = incoming.get(module_id, {}) if isinstance(incoming, dict) else {}
-            if not isinstance(payload, dict):
-                payload = {}
-            if key not in payload and key not in settings:
+            if not has_module_setting(settings, module_id, key):
                 continue
-            value = payload.get(key, settings.get(key))
-            current = self._module_dict(module_id).get(key, self._settings.get(key))
-            if current != value:
+            value = get_module_setting(settings, module_id, key)
+            if get_module_setting(self._settings, module_id, key) != value:
                 self._set_module_setting(module_id, key, value)
                 refresh.add(module_id)
         if "weather" in refresh:
@@ -2201,7 +2207,7 @@ class HomeDashboardWidget(QWidget):
             presentation=presentation,
         )
         window_days = normalize_program_usage_window(
-            self._settings.get("program_usage_window_days", 7)
+            get_module_setting(self._settings, "recent", "program_usage_window_days", default=7)
         )
         if presentation != "strip":
             period_row = QHBoxLayout()
@@ -2233,7 +2239,7 @@ class HomeDashboardWidget(QWidget):
                 period_row.addWidget(period_button)
             layout.addLayout(period_row)
         if not programs:
-            status = str(self._settings.get("program_usage_status") or "inactive")
+            status = str(get_module_setting(self._settings, "recent", "program_usage_status") or "inactive")
             if status == "unavailable":
                 message = "暂时无法统计 Windows 程序启动次数。"
             elif status == "starting":
@@ -2334,9 +2340,9 @@ class HomeDashboardWidget(QWidget):
 
     def _set_program_usage_window(self, days: int) -> None:
         normalized = normalize_program_usage_window(days)
-        if self._settings.get("program_usage_window_days") == normalized:
+        if get_module_setting(self._settings, "recent", "program_usage_window_days") == normalized:
             return
-        self._settings["program_usage_window_days"] = normalized
+        self._set_recent_setting("program_usage_window_days", normalized)
         self._refresh_program_usage_card()
         self._emit_settings_changed()
 
@@ -2351,7 +2357,7 @@ class HomeDashboardWidget(QWidget):
             paths.append(path)
         else:
             paths.remove(existing)
-        self._settings["program_usage_pinned_paths"] = paths
+        self._set_recent_setting("program_usage_pinned_paths", paths)
         self._refresh_program_usage_card()
         self._emit_settings_changed()
 
@@ -2362,12 +2368,15 @@ class HomeDashboardWidget(QWidget):
         key = self._program_usage_path_key(path)
         if all(self._program_usage_path_key(value) != key for value in excluded):
             excluded.append(path)
-        self._settings["program_usage_excluded_paths"] = excluded
-        self._settings["program_usage_pinned_paths"] = [
-            str(value)
-            for value in self._list_setting("program_usage_pinned_paths")
-            if self._program_usage_path_key(value) != key
-        ]
+        self._set_recent_setting("program_usage_excluded_paths", excluded)
+        self._set_recent_setting(
+            "program_usage_pinned_paths",
+            [
+                str(value)
+                for value in self._list_setting("program_usage_pinned_paths")
+                if self._program_usage_path_key(value) != key
+            ],
+        )
         self._refresh_program_usage_card()
         self._emit_settings_changed()
 
@@ -3024,7 +3033,8 @@ class HomeDashboardWidget(QWidget):
         return button
 
     def _list_setting(self, key: str) -> list[Any]:
-        value = self._settings.get(key)
+        owner = LEGACY_TOPLEVEL_MODULE_KEYS.get(key, "recent")
+        value = get_module_setting(self._settings, owner, key)
         return list(value) if isinstance(value, list) else []
 
     def _dict_setting(self, key: str) -> dict[str, Any]:
@@ -3032,9 +3042,7 @@ class HomeDashboardWidget(QWidget):
         return dict(value) if isinstance(value, dict) else {}
 
     def _module_dict(self, module_id: str) -> dict[str, Any]:
-        modules = self._dict_setting("module_settings")
-        value = modules.get(module_id)
-        return dict(value) if isinstance(value, dict) else {}
+        return get_module_payload(self._settings, module_id)
 
     def _module_list_setting(
         self,
@@ -3043,10 +3051,13 @@ class HomeDashboardWidget(QWidget):
         *,
         legacy_key: str | None = None,
     ) -> list[Any]:
-        value = self._module_dict(module_id).get(key)
+        value = get_module_setting(self._settings, module_id, key)
         if isinstance(value, list):
             return list(value)
-        return self._list_setting(legacy_key or key)
+        if legacy_key:
+            fallback = get_module_setting(self._settings, module_id, legacy_key)
+            return list(fallback) if isinstance(fallback, list) else []
+        return []
 
     def _module_dict_setting(
         self,
@@ -3055,10 +3066,13 @@ class HomeDashboardWidget(QWidget):
         *,
         legacy_key: str | None = None,
     ) -> dict[str, Any]:
-        value = self._module_dict(module_id).get(key)
+        value = get_module_setting(self._settings, module_id, key)
         if isinstance(value, dict):
             return dict(value)
-        return self._dict_setting(legacy_key or key)
+        if legacy_key:
+            fallback = get_module_setting(self._settings, module_id, legacy_key)
+            return dict(fallback) if isinstance(fallback, dict) else {}
+        return {}
 
     def _set_module_setting(
         self,
@@ -3068,12 +3082,10 @@ class HomeDashboardWidget(QWidget):
         *,
         legacy_key: str | None = None,
     ) -> None:
-        modules = self._dict_setting("module_settings")
-        module_settings = dict(modules.get(module_id)) if isinstance(modules.get(module_id), dict) else {}
-        module_settings[key] = value
-        modules[module_id] = module_settings
-        self._settings["module_settings"] = modules
-        self._settings[legacy_key or key] = value
+        set_module_setting(self._settings, module_id, key, value)
+
+    def _set_recent_setting(self, key: str, value: Any) -> None:
+        set_module_setting(self._settings, "recent", key, value)
 
     def _refresh_schedule(self) -> None:
         card = self._module_cards_by_id.get("calendar")
@@ -3132,9 +3144,8 @@ class HomeDashboardWidget(QWidget):
         self._emit_settings_changed()
 
     def _selected_date(self) -> date:
-        calendar_settings = self._module_dict("calendar")
         return _parse_iso_date(
-            calendar_settings.get("selected_date", self._settings.get("selected_date"))
+            get_module_setting(self._settings, "calendar", "selected_date")
         )
 
     def _selected_date_iso(self) -> str:
@@ -3478,11 +3489,6 @@ class HomeWidgetPlugin:
             "modules": modules,
             "module_layout": build_recommended_home_layout(modules, specs),
             "module_settings": {},
-            "program_usage_items": [],
-            "program_usage_status": "inactive",
-            "reminders": [],
-            "bookmarks": [],
-            "weather": {},
             "reduced_motion": False,
             "layout_locked": True,
             "layout_preset_version": HOME_LAYOUT_PRESET_VERSION,
@@ -3490,9 +3496,25 @@ class HomeWidgetPlugin:
 
     def create_widget(self, settings: dict[str, object]) -> QWidget:
         merged = self.default_settings()
-        if settings.get("module_layout") and "layout_preset_version" not in settings:
+        incoming = dict(settings)
+        normalize_home_settings(incoming)
+        if incoming.get("module_layout") and "layout_preset_version" not in incoming:
             merged["layout_preset_version"] = 1
-        merged.update(settings)
+        incoming_modules = incoming.pop("module_settings", None)
+        merged.update(incoming)
+        if isinstance(incoming_modules, dict):
+            base_modules = merged.get("module_settings")
+            combined_modules = dict(base_modules) if isinstance(base_modules, dict) else {}
+            for module_id, payload in incoming_modules.items():
+                if isinstance(payload, dict):
+                    existing = combined_modules.get(module_id)
+                    combined_modules[module_id] = {
+                        **(existing if isinstance(existing, dict) else {}),
+                        **payload,
+                    }
+                else:
+                    combined_modules[module_id] = payload
+            merged["module_settings"] = combined_modules
         return HomeDashboardWidget(
             merged,
             module_definitions=self.module_definitions(),

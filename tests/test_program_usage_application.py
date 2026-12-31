@@ -92,7 +92,7 @@ class ProgramUsageApplicationTests(unittest.TestCase):
             app._sync_home_dashboard_settings()
             home = app.model.home_tab()
             self.assertIsNotNone(home)
-            expected = list(home.widget_settings["program_usage_items"])
+            expected = list(home.widget_settings["module_settings"]["recent"]["program_usage_items"])
 
             app._merge_standalone_home_settings(
                 "recent",
@@ -114,7 +114,7 @@ class ProgramUsageApplicationTests(unittest.TestCase):
                 },
             )
 
-            self.assertEqual(home.widget_settings["program_usage_items"], expected)
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], expected)
 
     def test_home_sync_uses_selected_program_usage_window(self) -> None:
         class CapturingStore:
@@ -131,7 +131,7 @@ class ProgramUsageApplicationTests(unittest.TestCase):
             desktop.mkdir()
             config = build_default_configuration(desktop)
             home = WorkspaceModel(config).ensure_home_tab()
-            home.widget_settings["program_usage_window_days"] = 30
+            home.widget_settings.setdefault("module_settings", {}).setdefault("recent", {})["program_usage_window_days"] = 30
             usage_store = CapturingStore()
 
             app = DesktopCleanerApplication(
@@ -175,11 +175,11 @@ class ProgramUsageApplicationTests(unittest.TestCase):
 
             home = app.model.home_tab()
             self.assertIsNotNone(home)
-            items = home.widget_settings.get("program_usage_items")
+            items = home.widget_settings["module_settings"]["recent"].get("program_usage_items")
             self.assertEqual(items[0]["name"], "Editor")
             self.assertEqual(items[0]["launch_count"], 1)
             self.assertIs(app.panel._widget_content, home_widget)
-            self.assertEqual(home_widget._settings["program_usage_items"], items)
+            self.assertEqual(home_widget._settings["module_settings"]["recent"]["program_usage_items"], items)
 
             app._on_about_to_quit()
 

@@ -171,10 +171,10 @@ class LayoutHistoryStoreTests(unittest.TestCase):
 
             self.assertEqual(len(snapshots), 1)
             self.assertEqual(snapshots[0].id, "layout-legacy")
-            self.assertEqual(snapshots[0].configuration.schema_version, 5)
+            self.assertEqual(snapshots[0].configuration.schema_version, 6)
             self.assertEqual(snapshots[0].configuration.new_item_placement, "append_end")
             restored = store.restore("layout-legacy")
-            self.assertEqual(restored.schema_version, 5)
+            self.assertEqual(restored.schema_version, 6)
 
 
 if __name__ == "__main__":

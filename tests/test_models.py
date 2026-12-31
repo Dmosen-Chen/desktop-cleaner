@@ -23,7 +23,7 @@ class ModelTests(unittest.TestCase):
     def test_default_configuration_has_required_group_tabs_appearance_and_rules(self) -> None:
         config = build_default_configuration(r"C:\Users\Example\Desktop")
 
-        self.assertEqual(config.schema_version, 5)
+        self.assertEqual(config.schema_version, 6)
         self.assertEqual(config.desktop.path, r"C:\Users\Example\Desktop")
         self.assertEqual(config.desktop.primary_screen_id, "primary")
         self.assertEqual(len(config.panel_groups), 1)

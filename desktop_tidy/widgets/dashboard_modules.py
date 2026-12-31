@@ -10,6 +10,9 @@ from typing import Any, Callable, Literal
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
+from desktop_tidy.services.program_usage import normalize_program_usage_window
+from desktop_tidy.widgets.module_settings import get_module_setting
+
 DashboardModuleSize = Literal["hero", "wide", "normal", "compact"]
 DashboardModuleRenderMode = Literal["hero", "wide", "normal", "compact"]
 DashboardModuleEmptyPolicy = Literal["normal", "compact", "hidden"]
@@ -97,8 +100,8 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             preferred_span=1,
             render_mode="normal",
             empty_policy="compact",
-            layout_default_w=8,
-            layout_default_h=2,
+            layout_default_w=4,
+            layout_default_h=3,
             layout_max_w=8,
             layout_max_h=3,
             settings_section="schedule",
@@ -152,12 +155,40 @@ def default_dashboard_modules() -> tuple[DashboardModuleDefinition, ...]:
             factory=_weather_module,
         ),
         DashboardModuleDefinition(
-            id="world_time", display_name="世界时间", size="wide", empty_state="对比三个城市的当地时间",
-            layout_default_w=4, layout_min_w=3, layout_default_h=2, layout_min_h=2,
+            id="world_time",
+            display_name="世界时间",
+            size="wide",
+            empty_state="对比三个城市的当地时间",
+            priority=50,
+            preferred_span=2,
+            render_mode="wide",
+            empty_policy="normal",
+            default_visible=True,
+            layout_default_w=4,
+            layout_default_h=2,
+            layout_min_w=3,
+            layout_max_w=8,
+            layout_min_h=2,
+            layout_max_h=3,
+            standalone_enabled=True,
         ),
         DashboardModuleDefinition(
-            id="ai_usage", display_name="Token 用量", size="wide", empty_state="本机 Codex 与导入的 DeepSeek 用量",
-            layout_default_w=4, layout_min_w=3, layout_default_h=2, layout_min_h=2,
+            id="ai_usage",
+            display_name="Token 用量",
+            size="wide",
+            empty_state="本机 Codex 与导入的 DeepSeek 用量",
+            priority=50,
+            preferred_span=2,
+            render_mode="wide",
+            empty_policy="normal",
+            default_visible=True,
+            layout_default_w=4,
+            layout_default_h=2,
+            layout_min_w=3,
+            layout_max_w=8,
+            layout_min_h=2,
+            layout_max_h=3,
+            standalone_enabled=True,
         ),
         DashboardModuleDefinition(
             id="module_manager",
@@ -271,7 +302,7 @@ def _recent_module(
     render_mode: DashboardModuleRenderMode,
 ) -> QWidget:
     lines: list[str] = []
-    for item in _list_setting(settings, "program_usage_items"):
+    for item in _module_list_setting(settings, "recent", "program_usage_items"):
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or item.get("path") or "").strip()
@@ -282,9 +313,16 @@ def _recent_module(
             continue
         if name and path.casefold().endswith(".exe") and launch_count > 0:
             lines.append(f"{name} · {launch_count} 次")
+    if lines:
+        empty_state = definition.empty_state
+    else:
+        window_days = normalize_program_usage_window(
+            get_module_setting(settings, "recent", "program_usage_window_days", default=7)
+        )
+        empty_state = f"应用运行后会按近 {window_days} 天启动次数显示排名。"
     return _module_card(
         definition,
-        lines or [definition.empty_state],
+        lines or [empty_state],
         compact=compact,
         render_mode=render_mode,
         muted=not lines,

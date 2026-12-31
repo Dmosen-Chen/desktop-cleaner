@@ -16,7 +16,7 @@ class MigrationTests(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for schema_version in (1, 6):
+            for schema_version in (1, 7):
                 with self.subTest(schema_version=schema_version):
                     path = root / f"config-{schema_version}.json"
                     content = json.dumps(
@@ -191,7 +191,7 @@ class MigrationTests(unittest.TestCase):
 
                 config = load_or_migrate(path)
 
-                self.assertEqual(config.schema_version, 5)
+                self.assertEqual(config.schema_version, 6)
                 self.assertEqual(config.panel_groups[0].id, "group-default")
                 backups = list(root.glob("config.corrupt-*.json"))
                 self.assertEqual(len(backups), 1)
@@ -218,7 +218,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(config, expected)
             self.assertEqual(list(root.glob("config.corrupt-*.json")), [])
             self.assertEqual(len(list(root.glob("config.pre-schema-v3-*.json"))), 1)
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["schema_version"], 5)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["schema_version"], 6)
             self.assertTrue(all(tab.content_kind == "items" for tab in config.panel_tabs))
 
     def test_schema_v4_is_migrated_to_v5_with_default_reorder_fields(self) -> None:
@@ -235,13 +235,13 @@ class MigrationTests(unittest.TestCase):
 
             config = load_or_migrate(path)
 
-            self.assertEqual(config.schema_version, 5)
+            self.assertEqual(config.schema_version, 6)
             self.assertEqual(config.manual_orders, {})
             self.assertEqual(config.item_groups, [])
             self.assertEqual(config.new_item_placement, "append_end")
             self.assertEqual(len(list(root.glob("config.pre-schema-v5-*.json"))), 1)
             self.assertEqual(
-                json.loads(path.read_text(encoding="utf-8"))["schema_version"], 5
+                json.loads(path.read_text(encoding="utf-8"))["schema_version"], 6
             )
 
     def test_schema_v3_is_migrated_to_v4_with_generated_panel_names(self) -> None:
@@ -258,7 +258,7 @@ class MigrationTests(unittest.TestCase):
 
             config = load_or_migrate(path)
 
-            self.assertEqual(config.schema_version, 5)
+            self.assertEqual(config.schema_version, 6)
             self.assertEqual([group.name for group in config.panel_groups], ["面板 1", "面板 2"])
             self.assertEqual(len(list(root.glob("config.pre-schema-v4-*.json"))), 1)
 
@@ -307,7 +307,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual([ref.canonical_path for ref in config.external_refs], [str(external.resolve())])
             self.assertEqual(config.external_refs[0].target_tab_id, "tab-other")
             self.assertEqual(len(list(root.glob("config.pre-qt-v1-*.json"))), 1)
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["schema_version"], 5)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["schema_version"], 6)
             self.assertTrue(internal.exists())
             self.assertTrue(external.exists())
             self.assertTrue(shortcut.exists())
@@ -384,12 +384,66 @@ class MigrationTests(unittest.TestCase):
 
             config = load_or_migrate(path)
 
-            self.assertEqual(config.schema_version, 5)
+            self.assertEqual(config.schema_version, 6)
             self.assertEqual(config.panel_groups[0].id, "group-default")
             backups = list(Path(tmp).glob("config.corrupt-*.json"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
             self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
+
+    def test_schema_v5_is_migrated_to_v6_and_relocates_module_data(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "config.json"
+            config = build_default_configuration(r"D:\Desktop")
+            WorkspaceModel(config).ensure_home_tab()
+            payload = config.to_dict()
+            payload["schema_version"] = 5
+            home = next(tab for tab in payload["panel_tabs"] if tab["id"] == "tab-home")
+            home["widget_settings"] = {
+                "modules": ["recent", "schedule", "calendar", "weather"],
+                "module_layout": {},
+                "module_settings": {"schedule": {"reminders": [{"text": "nested"}]}},
+                "reminders": [{"text": "legacy"}],
+                "bookmarks": [{"title": "Docs"}],
+                "selected_date": "2026-06-07",
+                "weather": {"city": "London"},
+                "program_usage_items": [{"name": "Editor"}],
+                "program_usage_window_days": 30,
+                "recent_items": [{"name": "obsolete"}],
+                "layout_locked": True,
+            }
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+            migrated = load_or_migrate(path)
+
+            self.assertEqual(migrated.schema_version, 6)
+            self.assertEqual(len(list(root.glob("config.pre-schema-v6-*.json"))), 1)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["schema_version"], 6)
+            settings = next(tab for tab in saved["panel_tabs"] if tab["id"] == "tab-home")["widget_settings"]
+            for key in (
+                "reminders",
+                "bookmarks",
+                "selected_date",
+                "weather",
+                "program_usage_items",
+                "program_usage_window_days",
+                "recent_items",
+            ):
+                self.assertNotIn(key, settings)
+            modules = settings["module_settings"]
+            self.assertEqual(modules["schedule"]["reminders"], [{"text": "nested"}])
+            self.assertEqual(modules["bookmarks"]["bookmarks"], [{"title": "Docs"}])
+            self.assertEqual(modules["calendar"]["selected_date"], "2026-06-07")
+            self.assertEqual(modules["weather"]["weather"], {"city": "London"})
+            self.assertEqual(modules["recent"]["program_usage_items"], [{"name": "Editor"}])
+            self.assertEqual(modules["recent"]["program_usage_window_days"], 30)
+
+            # Re-reading a v6 file is idempotent and leaves no extra backup.
+            again = load_or_migrate(path)
+            self.assertEqual(again, migrated)
+            self.assertEqual(len(list(root.glob("config.pre-schema-v6-*.json"))), 1)
 
 
 if __name__ == "__main__":

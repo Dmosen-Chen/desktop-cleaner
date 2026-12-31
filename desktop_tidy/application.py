@@ -83,6 +83,13 @@ from desktop_tidy.ui.tray import TrayController
 from desktop_tidy.version import APP_VERSION
 from desktop_tidy.widgets.dashboard_modules import default_dashboard_modules
 from desktop_tidy.widgets.home_schedule import normalize_schedule_entries, schedule_alert
+from desktop_tidy.widgets.module_settings import (
+    get_module_payload,
+    get_module_setting,
+    has_module_setting,
+    normalize_home_settings,
+    set_module_setting,
+)
 
 
 APP_DIR_NAME = "DesktopCleaner"
@@ -91,13 +98,6 @@ APP_APPEARANCE_DEFAULTS = AppearanceSettings("#000000", 0.60)
 _WEATHER_CACHE_TTL_SECONDS = 30 * 60
 _PANEL_GEOMETRY_WATCHDOG_INTERVAL_MS = 5_000
 _DISPLAY_GEOMETRY_RESTORE_DELAY_MS = 300
-_HOME_MODULE_DATA_KEYS = {
-    "recent": "program_usage_items",
-    "schedule": "reminders",
-    "bookmarks": "bookmarks",
-    "calendar": "selected_date",
-    "weather": "weather",
-}
 _PROGRAM_USAGE_PREFERENCES = (
     "program_usage_window_days", "program_usage_pinned_paths", "program_usage_excluded_paths",
 )
@@ -916,14 +916,8 @@ class DesktopCleanerApplication:
         module_id: str,
         key: str,
     ) -> list[object] | object:
-        modules = settings.get("module_settings")
-        if isinstance(modules, dict):
-            module_settings = modules.get(module_id)
-            if isinstance(module_settings, dict):
-                value = module_settings.get(key)
-                if isinstance(value, list):
-                    return list(value)
-        return settings.get(key)
+        value = get_module_setting(settings, module_id, key)
+        return list(value) if isinstance(value, list) else value
 
     def _due_reminder_payload(
         self,
@@ -1020,25 +1014,33 @@ class DesktopCleanerApplication:
             settings["modules"] = default_module_ids
             changed = True
 
-        for key, default_value in {
-            "module_settings": {},
-            "bookmarks": [],
-            "reminders": [],
-            "weather": {},
-            "reduced_motion": False,
-        }.items():
-            if key not in settings:
-                settings[key] = default_value
+        if not isinstance(settings.get("module_settings"), dict):
+            settings["module_settings"] = {}
+            changed = True
+        for module_id, key, default_value in (
+            ("bookmarks", "bookmarks", []),
+            ("schedule", "reminders", []),
+            ("weather", "weather", {}),
+        ):
+            if not has_module_setting(settings, module_id, key):
+                set_module_setting(settings, module_id, key, default_value)
                 changed = True
+        if "reduced_motion" not in settings:
+            settings["reduced_motion"] = False
+            changed = True
 
         program_usage_window_days = normalize_program_usage_window(
-            settings.get("program_usage_window_days", 7)
+            get_module_setting(settings, "recent", "program_usage_window_days", default=7)
         )
-        if settings.get("program_usage_window_days") != program_usage_window_days:
-            settings["program_usage_window_days"] = program_usage_window_days
+        if (
+            not has_module_setting(settings, "recent", "program_usage_window_days")
+            or get_module_setting(settings, "recent", "program_usage_window_days")
+            != program_usage_window_days
+        ):
+            set_module_setting(settings, "recent", "program_usage_window_days", program_usage_window_days)
             changed = True
-        pinned_paths = settings.get("program_usage_pinned_paths")
-        excluded_paths = settings.get("program_usage_excluded_paths")
+        pinned_paths = get_module_setting(settings, "recent", "program_usage_pinned_paths")
+        excluded_paths = get_module_setting(settings, "recent", "program_usage_excluded_paths")
         program_usage_items = self.program_usage_store.ranked_snapshot(
             days=program_usage_window_days,
             limit=8,
@@ -1049,11 +1051,13 @@ class DesktopCleanerApplication:
             if isinstance(excluded_paths, list)
             else [],
         )
-        if settings.get("program_usage_items") != program_usage_items:
-            settings["program_usage_items"] = program_usage_items
+        if get_module_setting(settings, "recent", "program_usage_items") != program_usage_items:
+            set_module_setting(settings, "recent", "program_usage_items", program_usage_items)
             changed = True
-        if settings.get("program_usage_status") != self._program_usage_status:
-            settings["program_usage_status"] = self._program_usage_status
+        if get_module_setting(settings, "recent", "program_usage_status") != self._program_usage_status:
+            set_module_setting(settings, "recent", "program_usage_status", self._program_usage_status)
+            changed = True
+        if normalize_home_settings(settings):
             changed = True
 
         if changed:
@@ -1066,24 +1070,14 @@ class DesktopCleanerApplication:
         if home is None:
             return False
         settings = deepcopy(home.widget_settings)
-        modules = settings.get("module_settings")
-        module_settings = deepcopy(modules) if isinstance(modules, dict) else {}
-        stored_calendar = module_settings.get("calendar")
-        calendar_settings = (
-            deepcopy(stored_calendar) if isinstance(stored_calendar, dict) else {}
-        )
         stored_date = str(
-            calendar_settings.get("selected_date")
-            or settings.get("selected_date")
-            or ""
+            get_module_setting(settings, "calendar", "selected_date", default="") or ""
         ).strip()
         today = date.today().isoformat()
         if not stored_date or stored_date == today:
             return False
-        calendar_settings["selected_date"] = today
-        module_settings["calendar"] = calendar_settings
-        settings["module_settings"] = module_settings
-        settings["selected_date"] = today
+        set_module_setting(settings, "calendar", "selected_date", today)
+        normalize_home_settings(settings)
         home.widget_settings = settings
         return True
 
@@ -1114,31 +1108,20 @@ class DesktopCleanerApplication:
             return {}
 
         home_settings = home.widget_settings
-        all_module_settings = home_settings.get("module_settings")
-        module_payload: dict[str, object] = {}
-        if isinstance(all_module_settings, dict):
-            stored_payload = all_module_settings.get(module_id)
-            if isinstance(stored_payload, dict):
-                module_payload = deepcopy(stored_payload)
+        module_payload = get_module_payload(home_settings, module_id)
+        if module_id == "recent":
+            module_payload["program_usage_status"] = str(
+                module_payload.get("program_usage_status") or "inactive"
+            )
 
-        data_key = _HOME_MODULE_DATA_KEYS.get(module_id)
-        if data_key:
-            if module_id == "recent":
-                module_payload.pop(data_key, None)
-                data_value = deepcopy(home_settings.get(data_key, []))
-            elif data_key in module_payload:
-                data_value = deepcopy(module_payload[data_key])
-            elif data_key in home_settings:
-                data_value = deepcopy(home_settings[data_key])
-                module_payload[data_key] = deepcopy(data_value)
-            else:
-                data_value = None
-        else:
-            data_value = None
+        module_settings: dict[str, object] = {module_id: module_payload}
+        if module_id in {"calendar", "schedule"}:
+            sibling = "calendar" if module_id == "schedule" else "schedule"
+            module_settings[sibling] = get_module_payload(home_settings, sibling)
 
-        settings: dict[str, object] = {
+        return {
             "modules": [module_id],
-            "module_settings": {module_id: module_payload},
+            "module_settings": module_settings,
             "module_layout": {
                 module_id: {
                     "x": 0,
@@ -1150,25 +1133,6 @@ class DesktopCleanerApplication:
             "layout_locked": True,
             "reduced_motion": bool(home_settings.get("reduced_motion", False)),
         }
-        if data_key and data_value is not None:
-            settings[data_key] = data_value
-        if module_id in {"calendar", "schedule"}:
-            sibling = "calendar" if module_id == "schedule" else "schedule"
-            sibling_key = _HOME_MODULE_DATA_KEYS[sibling]
-            sibling_payload = all_module_settings.get(sibling, {}) if isinstance(all_module_settings, dict) else {}
-            if not isinstance(sibling_payload, dict):
-                sibling_payload = {}
-            settings[sibling_key] = deepcopy(sibling_payload.get(
-                sibling_key, home_settings.get(sibling_key, [] if sibling == "schedule" else ""),
-            ))
-        if module_id == "recent":
-            for key in _PROGRAM_USAGE_PREFERENCES:
-                if key in home_settings:
-                    settings[key] = deepcopy(home_settings[key])
-            settings["program_usage_status"] = str(
-                home_settings.get("program_usage_status") or "inactive"
-            )
-        return settings
 
     def _sync_standalone_home_tabs(self, *, exclude_tab_id: str = "") -> bool:
         changed_tab_ids: set[str] = set()
@@ -1202,34 +1166,29 @@ class DesktopCleanerApplication:
         if home is None:
             return False
         settings = deepcopy(home.widget_settings)
+        normalize_home_settings(settings)
         all_module_settings = settings.get("module_settings")
         module_settings = (
-            deepcopy(all_module_settings) if isinstance(all_module_settings, dict) else {}
+            dict(all_module_settings) if isinstance(all_module_settings, dict) else {}
         )
         stored_payload = module_settings.get(module_id)
         target_payload = (
-            deepcopy(stored_payload) if isinstance(stored_payload, dict) else {}
+            dict(stored_payload) if isinstance(stored_payload, dict) else {}
         )
-        data_key = _HOME_MODULE_DATA_KEYS.get(module_id)
-        source_modules = source_settings.get("module_settings")
+        source = deepcopy(source_settings)
+        normalize_home_settings(source)
+        source_modules = source.get("module_settings")
         if isinstance(source_modules, dict):
             source_payload = source_modules.get(module_id)
             if isinstance(source_payload, dict):
-                incoming_payload = deepcopy(source_payload)
-                if module_id == "recent" and data_key:
-                    incoming_payload.pop(data_key, None)
-                target_payload.update(incoming_payload)
-        if module_id == "recent" and data_key:
-            target_payload.pop(data_key, None)
-            for key in _PROGRAM_USAGE_PREFERENCES:
-                if key in source_settings:
-                    settings[key] = deepcopy(source_settings[key])
-        elif data_key and data_key in source_settings:
-            target_payload[data_key] = deepcopy(source_settings[data_key])
+                incoming = dict(source_payload)
+                if module_id == "recent":
+                    # Runtime ranking and monitor status are owned by the main dashboard.
+                    incoming.pop("program_usage_items", None)
+                    incoming.pop("program_usage_status", None)
+                target_payload.update(incoming)
         module_settings[module_id] = target_payload
         settings["module_settings"] = module_settings
-        if data_key and module_id != "recent" and data_key in target_payload:
-            settings[data_key] = deepcopy(target_payload[data_key])
         if settings == home.widget_settings:
             return False
         home.widget_settings = settings
@@ -1485,10 +1444,26 @@ class DesktopCleanerApplication:
                 layout_summary,
             )
         usage_changed = any(
-            key in settings and settings[key] != tab.widget_settings.get(key) for key in _PROGRAM_USAGE_PREFERENCES
+            has_module_setting(settings, "recent", key)
+            and get_module_setting(settings, "recent", key)
+            != get_module_setting(tab.widget_settings, "recent", key)
+            for key in _PROGRAM_USAGE_PREFERENCES
         )
         merged = dict(tab.widget_settings)
-        merged.update(settings)
+        incoming_modules = settings.get("module_settings")
+        if isinstance(incoming_modules, dict):
+            base_modules = merged.get("module_settings")
+            combined_modules = dict(base_modules) if isinstance(base_modules, dict) else {}
+            for module_id, payload in incoming_modules.items():
+                if isinstance(payload, dict) and isinstance(combined_modules.get(module_id), dict):
+                    combined_modules[module_id] = {**combined_modules[module_id], **payload}
+                else:
+                    combined_modules[module_id] = payload
+            merged.update({key: value for key, value in settings.items() if key != "module_settings"})
+            merged["module_settings"] = combined_modules
+        else:
+            merged.update(settings)
+        normalize_home_settings(merged)
         tab.widget_settings = merged
         standalone_module_id = self._standalone_home_module_id(tab.widget_type)
         if tab.widget_type == "home":
@@ -1943,9 +1918,6 @@ class DesktopCleanerApplication:
             "weather",
             "weather",
         )
-        legacy_weather = settings.get("weather")
-        if isinstance(legacy_weather, dict):
-            weather_settings = {**legacy_weather, **weather_settings}
         return weather_settings
 
     @staticmethod
@@ -1981,9 +1953,6 @@ class DesktopCleanerApplication:
             "weather",
             "weather",
         )
-        legacy_weather = settings.get("weather")
-        if isinstance(legacy_weather, dict):
-            weather_settings = {**legacy_weather, **weather_settings}
         city = str(weather_settings.get("city") or "").strip()
         summary = str(weather_settings.get("summary") or "").strip()
         if not city:
@@ -2013,14 +1982,7 @@ class DesktopCleanerApplication:
         module_id: str,
         key: str,
     ) -> dict[str, object]:
-        modules = settings.get("module_settings")
-        if isinstance(modules, dict):
-            module_settings = modules.get(module_id)
-            if isinstance(module_settings, dict):
-                value = module_settings.get(key)
-                if isinstance(value, dict):
-                    return dict(value)
-        value = settings.get(key)
+        value = get_module_setting(settings, module_id, key)
         return dict(value) if isinstance(value, dict) else {}
 
     def _set_home_module_setting(
@@ -2030,14 +1992,7 @@ class DesktopCleanerApplication:
         key: str,
         value: object,
     ) -> None:
-        modules = settings.get("module_settings")
-        module_settings = dict(modules) if isinstance(modules, dict) else {}
-        current = module_settings.get(module_id)
-        module_payload = dict(current) if isinstance(current, dict) else {}
-        module_payload[key] = value
-        module_settings[module_id] = module_payload
-        settings["module_settings"] = module_settings
-        settings[key] = value
+        set_module_setting(settings, module_id, key, value)
 
     def _emit_weather_refresh_result(
         self,

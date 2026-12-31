@@ -105,6 +105,7 @@ class LayoutHistoryStore:
         # 避免用户升级后历史布局突然消失、无法恢复。
         from desktop_tidy.persistence.migration import (
             CURRENT_SCHEMA_VERSION,
+            _migrate_schema_five_to_six,
             _migrate_schema_four_to_five,
             _migrate_schema_three_to_four,
         )
@@ -115,6 +116,8 @@ class LayoutHistoryStore:
                 upgraded = _migrate_schema_three_to_four(upgraded)
             if upgraded.schema_version == 4:
                 upgraded = _migrate_schema_four_to_five(upgraded)
+            if upgraded.schema_version == 5:
+                upgraded = _migrate_schema_five_to_six(upgraded)
             if upgraded.schema_version != CURRENT_SCHEMA_VERSION:
                 return None
             validate_configuration(upgraded)

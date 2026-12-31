@@ -45,7 +45,7 @@ class ProgramUsageSettingsTests(unittest.TestCase):
     def test_home_settings_persists_program_usage_window(self) -> None:
         config = build_default_configuration(r"D:\\Preview\\Desktop")
         home = WorkspaceModel(config).ensure_home_tab()
-        home.widget_settings["program_usage_window_days"] = 30
+        home.widget_settings.setdefault("module_settings", {}).setdefault("recent", {})["program_usage_window_days"] = 30
         window = SettingsWindow(config)
 
         combo = window.findChild(QComboBox, "HomeProgramUsageWindowCombo")
@@ -55,7 +55,9 @@ class ProgramUsageSettingsTests(unittest.TestCase):
         combo.setCurrentIndex(combo.findData(7))
         window._save()
 
-        self.assertEqual(home.widget_settings["program_usage_window_days"], 7)
+        self.assertEqual(
+            home.widget_settings["module_settings"]["recent"]["program_usage_window_days"], 7
+        )
 
 
 if __name__ == "__main__":

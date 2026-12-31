@@ -80,6 +80,11 @@ from desktop_tidy.ui.panel_preview import (
     render_layout_preview_pixmap as shared_render_layout_preview_pixmap,
 )
 from desktop_tidy.widgets.models import WidgetDefinition
+from desktop_tidy.widgets.module_settings import (
+    get_module_setting,
+    normalize_home_settings,
+    set_module_setting,
+)
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry
 from desktop_tidy.widgets.home_layout import (
     HOME_LAYOUT_PRESET_VERSION,
@@ -147,17 +152,6 @@ _DEFAULT_RULE_ROLES = {
 }
 _SECTIONS = _SECTIONS + ["面板历史", "诊断与恢复", "其他"]
 _PANEL_COUNT_ROLE = Qt.ItemDataRole.UserRole.value + 64
-_HOME_DEFAULT_MODULE_WIDTHS = {
-    "recent": 3,
-    "calendar": 3,
-    "schedule": 2,
-    "bookmarks": 2,
-    "weather": 2,
-    "module_manager": 2,
-}
-_HOME_DEFAULT_MODULE_HEIGHTS = {
-    "calendar": 2,
-}
 SETTINGS_CONTROL_MIN_HEIGHT = 24
 
 # S7 semantic tokens shared across settings previews and delegates.
@@ -2437,27 +2431,20 @@ class SettingsWindow(QWidget):
             width_spin.setValue(width)
             height_spin.setValue(height)
         self._sync_home_order_buttons()
-        usage_days = 30 if settings.get("program_usage_window_days") == 30 else 7
+        usage_days = 30 if get_module_setting(settings, "recent", "program_usage_window_days") == 30 else 7
         usage_index = self._home_program_usage_window_combo.findData(usage_days)
         self._home_program_usage_window_combo.setCurrentIndex(max(0, usage_index))
 
-        module_settings = settings.get("module_settings")
-        modules = module_settings if isinstance(module_settings, dict) else {}
-        schedule = modules.get("schedule") if isinstance(modules.get("schedule"), dict) else {}
-        reminders = schedule.get("reminders", settings.get("reminders", []))
+        reminders = get_module_setting(settings, "schedule", "reminders", default=[])
         self._home_schedule_editor.set_entries(
             list(reminders) if isinstance(reminders, list) else []
         )
-        bookmarks_module = (
-            modules.get("bookmarks") if isinstance(modules.get("bookmarks"), dict) else {}
-        )
-        bookmarks = bookmarks_module.get("bookmarks", settings.get("bookmarks", []))
+        bookmarks = get_module_setting(settings, "bookmarks", "bookmarks", default=[])
         self._home_bookmarks_editor.set_bookmarks(
             list(bookmarks) if isinstance(bookmarks, list) else []
         )
 
-        weather_module = modules.get("weather") if isinstance(modules.get("weather"), dict) else {}
-        weather = weather_module.get("weather", settings.get("weather", {}))
+        weather = get_module_setting(settings, "weather", "weather", default={})
         weather = weather if isinstance(weather, dict) else {}
         self._home_weather_saved_payload = dict(weather)
         self._home_weather_city_input.setText(str(weather.get("city") or ""))
@@ -3465,8 +3452,12 @@ class SettingsWindow(QWidget):
         settings.setdefault("layout_locked", True)
         settings["reduced_motion"] = self._home_reduced_motion.isChecked()
         selected_usage_days = self._home_program_usage_window_combo.currentData()
-        settings["program_usage_window_days"] = (
-            30 if selected_usage_days == 30 else 7
+        normalize_home_settings(settings)
+        set_module_setting(
+            settings,
+            "recent",
+            "program_usage_window_days",
+            30 if selected_usage_days == 30 else 7,
         )
 
         module_settings = settings.get("module_settings")
@@ -3476,14 +3467,12 @@ class SettingsWindow(QWidget):
         schedule_settings = dict(modules.get("schedule")) if isinstance(modules.get("schedule"), dict) else {}
         schedule_settings["reminders"] = reminders
         modules["schedule"] = schedule_settings
-        settings["reminders"] = reminders
         bookmarks = self._home_bookmarks_editor.bookmarks()
         bookmarks_settings = (
             dict(modules.get("bookmarks")) if isinstance(modules.get("bookmarks"), dict) else {}
         )
         bookmarks_settings["bookmarks"] = bookmarks[:50]
         modules["bookmarks"] = bookmarks_settings
-        settings["bookmarks"] = bookmarks[:50]
 
         city = " ".join(self._home_weather_city_input.text().split())
         selected_location = self._home_weather_selected_location
@@ -3518,9 +3507,9 @@ class SettingsWindow(QWidget):
         weather_settings = dict(modules.get("weather")) if isinstance(modules.get("weather"), dict) else {}
         weather_settings["weather"] = weather_payload
         modules["weather"] = weather_settings
-        settings["weather"] = weather_payload
 
         settings["module_settings"] = modules
+        normalize_home_settings(settings)
         tab.widget_settings = settings
 
     def _apply_editor_values_to_configuration(self, config: Configuration) -> None:

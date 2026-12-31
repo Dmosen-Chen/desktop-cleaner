@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from desktop_tidy.services.token_usage import read_usage
 from desktop_tidy.ui.widget_plugins import BuiltinWidgetRegistry, UnknownWidgetPlugin
 from desktop_tidy.widgets.ai_usage import AiUsageWidget
-from desktop_tidy.widgets.dashboard_modules import DashboardModuleDefinition
+from desktop_tidy.widgets.dashboard_modules import DashboardModuleDefinition, default_dashboard_modules
 from desktop_tidy.widgets.home import HomeDashboardWidget
 from desktop_tidy.widgets.models import WidgetDefinition, WidgetVisualPreset
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry as ModularWidgetRegistry
@@ -348,7 +348,7 @@ class WidgetPluginTests(unittest.TestCase):
         )
         self.assertEqual(
             (definitions[1].layout_default_w, definitions[1].layout_default_h),
-            (8, 2),
+            (4, 3),
         )
         self.assertEqual(definitions[1].layout_max_w, 8)
         self.assertEqual(
@@ -1865,7 +1865,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         self.assertGreaterEqual(settings_spy.count(), 1)
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["bookmarks"], [{"title": "OpenAI", "url": "https://openai.com"}])
+        self.assertEqual(latest["module_settings"]["bookmarks"]["bookmarks"], [{"title": "OpenAI", "url": "https://openai.com"}])
 
         open_button = widget.findChild(QPushButton, "HomeBookmarkOpen-0")
         delete_action = widget.findChild(QAction, "HomeBookmarkDelete-0")
@@ -1881,7 +1881,7 @@ class WidgetPluginTests(unittest.TestCase):
         delete_action.trigger()
         type(self).app.processEvents()
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["bookmarks"], [])
+        self.assertEqual(latest["module_settings"]["bookmarks"]["bookmarks"], [])
 
     def test_home_details_expand_switch_and_restore_in_all_widths(self) -> None:
         selected = date.today().isoformat()
@@ -1975,7 +1975,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         self.assertEqual(
-            latest["bookmarks"],
+            latest["module_settings"]["bookmarks"]["bookmarks"],
             [{"title": "OpenAI Docs", "url": "https://openai.com"}],
         )
 
@@ -1999,7 +1999,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         expected = [{"title": "Docs New", "url": "https://docs-new.test"}]
-        self.assertEqual(latest["bookmarks"], expected)
+        self.assertEqual(latest["module_settings"]["bookmarks"]["bookmarks"], expected)
         self.assertEqual(latest["module_settings"]["bookmarks"]["bookmarks"], expected)
 
     def test_home_bookmarks_reject_invalid_urls_without_saving(self) -> None:
@@ -2054,7 +2054,7 @@ class WidgetPluginTests(unittest.TestCase):
         self.assertEqual(bookmarks[0]["title"], "Module")
         self.assertNotEqual(bookmarks[0]["title"], "Legacy")
 
-    def test_home_bookmarks_write_module_settings_and_legacy_root_settings(self) -> None:
+    def test_home_bookmarks_write_only_module_settings(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
         settings_spy = QSignalSpy(widget.settings_changed)
 
@@ -2063,7 +2063,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         expected = [{"title": "Docs", "url": "https://docs.test"}]
-        self.assertEqual(latest["bookmarks"], expected)
+        self.assertNotIn("bookmarks", latest)
         self.assertEqual(latest["module_settings"]["bookmarks"]["bookmarks"], expected)
 
     def test_home_schedule_renders_timed_events_and_tasks(self) -> None:
@@ -2196,16 +2196,16 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertTrue(latest["reminders"][0]["done"])
+        self.assertTrue(latest["module_settings"]["schedule"]["reminders"][0]["done"])
         undo_button = widget.findChild(QPushButton, "HomeScheduleUndoButton")
         self.assertIsNotNone(undo_button)
         QTest.mouseClick(undo_button, Qt.MouseButton.LeftButton)
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertFalse(latest["reminders"][0]["done"])
+        self.assertFalse(latest["module_settings"]["schedule"]["reminders"][0]["done"])
 
-    def test_home_reminders_write_module_settings_and_legacy_root_settings(self) -> None:
+    def test_home_reminders_write_only_module_settings(self) -> None:
         widget = HomeDashboardWidget(
             {"selected_date": "2026-06-07", "reduced_motion": True}
         )
@@ -2216,7 +2216,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         expected = [{"date": "2026-06-07", "text": "09:00 Standup"}]
-        self.assertEqual(latest["reminders"], expected)
+        self.assertNotIn("reminders", latest)
         self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
 
     def test_home_reminders_can_add_and_delete(self) -> None:
@@ -2231,7 +2231,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         self.assertEqual(
-            latest["reminders"],
+            latest["module_settings"]["schedule"]["reminders"],
             [{"date": date.today().isoformat(), "text": "18:00 复盘"}],
         )
 
@@ -2239,7 +2239,7 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["reminders"], [])
+        self.assertEqual(latest["module_settings"]["schedule"]["reminders"], [])
 
     def test_home_reminders_can_be_marked_done_and_hidden_from_schedule(self) -> None:
         today = date.today().isoformat()
@@ -2283,7 +2283,7 @@ class WidgetPluginTests(unittest.TestCase):
                 "done": True,
             }
         ]
-        self.assertEqual(latest["reminders"], expected)
+        self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
         self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
         schedule_card = widget.findChild(QWidget, "HomeModuleCard-schedule")
         self.assertIsNotNone(schedule_card)
@@ -2314,7 +2314,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         expected = [{"date": today, "text": "09:00 standup"}]
-        self.assertEqual(latest["reminders"], expected)
+        self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
         self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
 
     def test_home_reminders_can_be_edited(self) -> None:
@@ -2338,7 +2338,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         expected = [{"date": today, "text": "10:30 review", "done": True}]
-        self.assertEqual(latest["reminders"], expected)
+        self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
         self.assertEqual(latest["module_settings"]["schedule"]["reminders"], expected)
 
     def test_home_reminders_sort_timed_items_before_untimed_items(self) -> None:
@@ -2351,7 +2351,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         self.assertEqual(
-            latest["reminders"],
+            latest["module_settings"]["schedule"]["reminders"],
             [
                 {"date": date.today().isoformat(), "text": "08:00 standup"},
                 {"date": date.today().isoformat(), "text": "20:30 review"},
@@ -2396,13 +2396,13 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["selected_date"], target_date.isoformat())
+        self.assertEqual(latest["module_settings"]["calendar"]["selected_date"], target_date.isoformat())
         self.assertIn(
             {"date": target_date.isoformat(), "text": "10:00 call"},
-            latest["reminders"],
+            latest["module_settings"]["schedule"]["reminders"],
         )
 
-    def test_home_calendar_selected_date_uses_module_settings_and_writes_legacy(self) -> None:
+    def test_home_calendar_selected_date_uses_module_settings_only(self) -> None:
         widget = HomeDashboardWidget(
             {
                 "reduced_motion": True,
@@ -2419,7 +2419,7 @@ class WidgetPluginTests(unittest.TestCase):
         widget._select_calendar_date("2026-06-08")
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["selected_date"], "2026-06-08")
+        self.assertNotIn("selected_date", latest)
         self.assertEqual(
             latest["module_settings"]["calendar"]["selected_date"],
             "2026-06-08",
@@ -2443,7 +2443,7 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["selected_date"], "2026-04-30")
+        self.assertEqual(latest["module_settings"]["calendar"]["selected_date"], "2026-04-30")
         self.assertIsNotNone(widget.findChild(QPushButton, "HomeCalendarDay-2026-04-30"))
 
     def test_home_calendar_today_button_returns_to_current_date(self) -> None:
@@ -2467,7 +2467,7 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["selected_date"], date.today().isoformat())
+        self.assertEqual(latest["module_settings"]["calendar"]["selected_date"], date.today().isoformat())
 
     def test_home_reminder_inputs_are_not_exposed_on_main_cards(self) -> None:
         widget = HomeDashboardWidget({"reduced_motion": True})
@@ -2482,7 +2482,7 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["weather"], {"city": "London", "summary": "多云 18°C"})
+        self.assertEqual(latest["module_settings"]["weather"]["weather"], {"city": "London", "summary": "多云 18°C"})
         labels = "\n".join(label.text() for label in widget.findChildren(QLabel))
         self.assertIn("London", labels)
         self.assertIn("多云 18°C", labels)
@@ -2509,7 +2509,7 @@ class WidgetPluginTests(unittest.TestCase):
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
         expected = {"city": "London", "summary": "Cloudy"}
-        self.assertEqual(latest["weather"], expected)
+        self.assertEqual(latest["module_settings"]["weather"]["weather"], expected)
         self.assertEqual(latest["module_settings"]["weather"]["weather"], expected)
 
 
@@ -2572,7 +2572,7 @@ class WidgetPluginTests(unittest.TestCase):
         type(self).app.processEvents()
 
         latest = settings_spy.at(settings_spy.count() - 1)[0]
-        self.assertEqual(latest["weather"], {"city": "London", "summary": ""})
+        self.assertEqual(latest["module_settings"]["weather"]["weather"], {"city": "London", "summary": ""})
         self.assertEqual(refresh_spy.count(), 1)
         self.assertEqual(refresh_spy.at(0)[0], "London")
 
@@ -2609,6 +2609,45 @@ class WidgetPluginTests(unittest.TestCase):
 
         self.assertEqual(settings_spy.count(), 1)
         self.assertEqual(settings_spy.at(0)[0], "weather")
+
+    def test_home_recent_empty_state_matches_selected_program_usage_window(self) -> None:
+        definitions = {entry.id: entry for entry in default_dashboard_modules()}
+        recent = definitions["recent"]
+
+        for days, expected in ((7, "近 7 天"), (30, "近 30 天")):
+            with self.subTest(days=days):
+                settings = {
+                    "modules": ["recent"],
+                    "module_layout": {"recent": {"x": 0, "y": 0, "w": 4, "h": 2}},
+                    "module_settings": {
+                        "recent": {"program_usage_items": [], "program_usage_window_days": days}
+                    },
+                    "reduced_motion": True,
+                }
+                widget = recent.create_widget(settings)
+                labels = "\n".join(label.text() for label in widget.findChildren(QLabel))
+                self.assertIn(expected, labels)
+                self.assertNotIn("近 7 天" if days == 30 else "近 30 天", labels)
+
+    def test_new_dashboard_modules_have_complete_layout_definitions(self) -> None:
+        definitions = {entry.id: entry for entry in default_dashboard_modules()}
+        for module_id in ("world_time", "ai_usage", "schedule"):
+            with self.subTest(module_id=module_id):
+                entry = definitions[module_id]
+                self.assertGreaterEqual(entry.layout_min_w, 1)
+                self.assertLessEqual(entry.layout_max_w, 8)
+                self.assertGreaterEqual(entry.layout_min_h, 1)
+                self.assertLessEqual(entry.layout_max_h, 3)
+                self.assertLessEqual(entry.layout_min_w, entry.layout_default_w)
+                self.assertLessEqual(entry.layout_default_w, entry.layout_max_w)
+                self.assertLessEqual(entry.layout_min_h, entry.layout_default_h)
+                self.assertLessEqual(entry.layout_default_h, entry.layout_max_h)
+        self.assertEqual(
+            (definitions["schedule"].layout_default_w, definitions["schedule"].layout_default_h),
+            (4, 3),
+        )
+        self.assertEqual(definitions["world_time"].priority, 50)
+        self.assertEqual(definitions["ai_usage"].priority, 50)
 
 
 if __name__ == "__main__":

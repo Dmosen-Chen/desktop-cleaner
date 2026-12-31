@@ -24,9 +24,10 @@ from desktop_tidy.domain.models import (
     validate_configuration,
     validate_configuration_payload,
 )
+from desktop_tidy.widgets.module_settings import normalize_home_settings
 
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 
 
 class UnsupportedConfigurationVersion(ValueError):
@@ -217,6 +218,14 @@ def _migrate_schema_four_to_five(config: Configuration) -> Configuration:
     return config
 
 
+def _migrate_schema_five_to_six(config: Configuration) -> Configuration:
+    # 将数据归位到 module_settings.<module_id>,消除顶层重复字段。
+    for tab in config.panel_tabs:
+        normalize_home_settings(tab.widget_settings)
+    config.schema_version = 6
+    return config
+
+
 def load_or_migrate(path: Path) -> Configuration:
     path = Path(path)
     if not path.exists():
@@ -238,6 +247,19 @@ def load_or_migrate(path: Path) -> Configuration:
             except (KeyError, TypeError, ValueError, InvalidConfiguration):
                 _copy_aside(path, "corrupt")
                 return build_default_configuration()
+        if payload["schema_version"] == 5:
+            try:
+                validate_configuration_payload(payload, expected_schema_version=5)
+                config = Configuration.from_dict(payload)
+                validate_configuration(config, expected_schema_version=5)
+            except (KeyError, TypeError, ValueError, InvalidConfiguration):
+                _copy_aside(path, "corrupt")
+                return build_default_configuration()
+            _copy_aside(path, "pre-schema-v6")
+            config = _migrate_schema_five_to_six(config)
+            validate_configuration(config, expected_schema_version=CURRENT_SCHEMA_VERSION)
+            _atomic_save(path, config)
+            return config
         if payload["schema_version"] == 4:
             try:
                 validate_configuration_payload(payload, expected_schema_version=4)
@@ -248,6 +270,7 @@ def load_or_migrate(path: Path) -> Configuration:
                 return build_default_configuration()
             _copy_aside(path, "pre-schema-v5")
             config = _migrate_schema_four_to_five(config)
+            config = _migrate_schema_five_to_six(config)
             validate_configuration(config, expected_schema_version=CURRENT_SCHEMA_VERSION)
             _atomic_save(path, config)
             return config
@@ -262,6 +285,7 @@ def load_or_migrate(path: Path) -> Configuration:
             _copy_aside(path, "pre-schema-v4")
             config = _migrate_schema_three_to_four(config)
             config = _migrate_schema_four_to_five(config)
+            config = _migrate_schema_five_to_six(config)
             validate_configuration(config, expected_schema_version=CURRENT_SCHEMA_VERSION)
             _atomic_save(path, config)
             return config
@@ -281,6 +305,7 @@ def load_or_migrate(path: Path) -> Configuration:
                 tab.widget_settings = {}
             config = _migrate_schema_three_to_four(config)
             config = _migrate_schema_four_to_five(config)
+            config = _migrate_schema_five_to_six(config)
             validate_configuration(config, expected_schema_version=CURRENT_SCHEMA_VERSION)
             _atomic_save(path, config)
             return config
@@ -290,5 +315,6 @@ def load_or_migrate(path: Path) -> Configuration:
     config = _migrate_legacy(payload)
     config = _migrate_schema_three_to_four(config)
     config = _migrate_schema_four_to_five(config)
+    config = _migrate_schema_five_to_six(config)
     _atomic_save(path, config)
     return config

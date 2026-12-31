@@ -188,7 +188,7 @@ class HomeProgramUsageTests(unittest.TestCase):
 
         latest = spy.at(spy.count() - 1)[0]
         labels = "\n".join(label.text() for label in widget.findChildren(QLabel))
-        self.assertEqual(latest["program_usage_window_days"], 30)
+        self.assertEqual(latest["module_settings"]["recent"]["program_usage_window_days"], 30)
         self.assertIn("统计：近 30 天启动次数", labels)
 
     def test_program_button_exposes_open_pin_and_exclude_context_actions(self) -> None:
@@ -211,11 +211,11 @@ class HomeProgramUsageTests(unittest.TestCase):
         spy = QSignalSpy(widget.settings_changed)
         actions["置顶"].trigger()
         latest = spy.at(spy.count() - 1)[0]
-        self.assertEqual(latest["program_usage_pinned_paths"], [path])
+        self.assertEqual(latest["module_settings"]["recent"]["program_usage_pinned_paths"], [path])
 
         actions["从统计中排除"].trigger()
         latest = spy.at(spy.count() - 1)[0]
-        self.assertEqual(latest["program_usage_excluded_paths"], [path])
+        self.assertEqual(latest["module_settings"]["recent"]["program_usage_excluded_paths"], [path])
 
 
 if __name__ == "__main__":

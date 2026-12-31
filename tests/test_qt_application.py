@@ -307,7 +307,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             opened.assert_called_once_with(target)
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], [])
 
     def test_opening_item_reasserts_takeover_panel_order(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -349,7 +349,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], [])
             self.assertNotIn("recent_items", home.widget_settings)
 
     def test_home_activation_does_not_import_windows_recent_documents(self) -> None:
@@ -380,7 +380,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app.panel.activate_tab(home.id)
             type(self).app.processEvents()
 
-            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], [])
 
     def test_legacy_recent_refresh_request_does_not_import_documents(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -404,7 +404,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             app._sync_home_dashboard_settings()
 
-            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], [])
 
     def test_home_program_usage_clear_request_removes_all_launch_counts(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -420,13 +420,13 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app._sync_home_dashboard_settings()
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["program_usage_items"][0]["name"], "Editor")
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"][0]["name"], "Editor")
 
             home_widget = app.panel._widget_content
             app._on_program_usage_clear_requested()
 
             self.assertEqual(app.program_usage_store.ranked_snapshot(), [])
-            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], [])
             self.assertIs(app.panel._widget_content, home_widget)
 
     def test_home_url_request_opens_browser_without_recent_file_record(self) -> None:
@@ -442,7 +442,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             opened.assert_called_once_with("https://example.com")
             home = app.model.home_tab()
             assert home is not None
-            self.assertEqual(home.widget_settings["program_usage_items"], [])
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"], [])
 
     def test_home_widget_settings_change_persists_module_configuration(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -470,9 +470,9 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertEqual(home.widget_settings["modules"], ["recent", "calendar"])
             self.assertEqual(home.widget_settings["module_settings"]["calendar"], {"compact": True})
             self.assertTrue(home.widget_settings["reduced_motion"])
-            self.assertEqual(home.widget_settings["program_usage_items"][0]["name"], "Editor")
+            self.assertEqual(home.widget_settings["module_settings"]["recent"]["program_usage_items"][0]["name"], "Editor")
             self.assertEqual(
-                home.widget_settings["program_usage_items"][0]["source"],
+                home.widget_settings["module_settings"]["recent"]["program_usage_items"][0]["source"],
                 "windows-usage",
             )
             payload = json.loads(store.path.read_text(encoding="utf-8"))
@@ -512,7 +512,6 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             desktop.mkdir()
             config = build_default_configuration(desktop)
             home = WorkspaceModel(config).ensure_home_tab()
-            home.widget_settings["selected_date"] = "2026-06-06"
             home.widget_settings["module_settings"] = {
                 "calendar": {"selected_date": "2026-06-06"}
             }
@@ -523,7 +522,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             assert current_home is not None
             expected = date.today().isoformat()
 
-            self.assertEqual(current_home.widget_settings["selected_date"], expected)
+            self.assertNotIn("selected_date", current_home.widget_settings)
             self.assertEqual(
                 current_home.widget_settings["module_settings"]["calendar"][
                     "selected_date"
@@ -574,12 +573,13 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 },
             )
 
-            self.assertEqual(home.widget_settings["bookmarks"], bookmarks)
+            self.assertNotIn("bookmarks", home.widget_settings)
             self.assertEqual(
                 home.widget_settings["module_settings"]["bookmarks"]["bookmarks"],
                 bookmarks,
             )
-            self.assertEqual(standalone.widget_settings["bookmarks"], bookmarks)
+            self.assertNotIn("bookmarks", standalone.widget_settings)
+            self.assertEqual(standalone.widget_settings["module_settings"]["bookmarks"]["bookmarks"], bookmarks)
 
     def test_due_home_reminder_notifies_once_and_ignores_future_items(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -596,7 +596,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             assert home is not None
             today = datetime(2026, 6, 7, 9, 5)
             tomorrow = today.date() + timedelta(days=1)
-            home.widget_settings["reminders"] = [
+            home.widget_settings["module_settings"]["schedule"]["reminders"] = [
                 {"date": today.date().isoformat(), "text": "09:00 standup"},
                 {"date": today.date().isoformat(), "text": "23:59 later"},
                 {"date": tomorrow.isoformat(), "text": "08:00 tomorrow"},
@@ -687,7 +687,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             home = app.model.home_tab()
             assert home is not None
             now = datetime(2026, 6, 7, 9, 5)
-            home.widget_settings["reminders"] = [
+            home.widget_settings["module_settings"]["schedule"]["reminders"] = [
                 {"date": now.date().isoformat(), "text": "06-07 09:00 standup"},
             ]
 
@@ -748,7 +748,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             )
             home = app.model.home_tab()
             assert home is not None
-            home.widget_settings["reminders"] = [
+            home.widget_settings["module_settings"]["schedule"]["reminders"] = [
                 {
                     "id": "event-1",
                     "kind": "event",
@@ -3030,7 +3030,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 )
             )
             payload = json.loads(store.path.read_text(encoding="utf-8"))
-            self.assertEqual(payload["schema_version"], 5)
+            self.assertEqual(payload["schema_version"], 6)
 
     def test_adding_standalone_home_panel_inherits_shared_module_data(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3045,7 +3045,6 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             home = app.model.home_tab()
             assert home is not None
             bookmarks = [{"title": "Docs", "url": "https://example.com/docs"}]
-            home.widget_settings["bookmarks"] = bookmarks
             home.widget_settings["module_settings"] = {
                 "bookmarks": {"bookmarks": bookmarks}
             }
@@ -3058,7 +3057,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 for tab in app.model.config.panel_tabs
                 if tab.widget_type == "home-bookmarks"
             )
-            self.assertEqual(standalone.widget_settings["bookmarks"], bookmarks)
+            self.assertNotIn("bookmarks", standalone.widget_settings)
             self.assertEqual(
                 standalone.widget_settings["module_settings"]["bookmarks"]["bookmarks"],
                 bookmarks,
@@ -3088,7 +3087,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertEqual(source.read_text(encoding="utf-8"), "original")
             self.assertEqual(
                 json.loads(store.path.read_text(encoding="utf-8"))["schema_version"],
-                5,
+                6,
             )
 
     def test_history_restore_refreshes_open_settings_window_config(self) -> None:
@@ -3484,20 +3483,20 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app._on_widget_weather_refresh_requested("london")
             self.assertTrue(
                 self._wait_until(
-                    lambda: home.widget_settings.get("weather", {}).get("provider") == "fake"
+                    lambda: home.widget_settings.get("module_settings", {}).get("weather", {}).get("weather", {}).get("provider") == "fake"
                 )
             )
             app._flush_deferred_save()
 
             self.assertEqual(weather.calls, ["london"])
-            self.assertEqual(home.widget_settings["weather"]["city"], "London")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["city"], "London")
             nested_weather = home.widget_settings["module_settings"]["weather"]["weather"]
             self.assertEqual(nested_weather["city"], "London")
             self.assertEqual(nested_weather["provider"], "fake")
-            self.assertEqual(home.widget_settings["weather"]["summary"], "Cloudy · 18°C")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["summary"], "Cloudy · 18°C")
             payload = json.loads(store.path.read_text(encoding="utf-8"))
             saved_home = next(tab for tab in payload["panel_tabs"] if tab["id"] == home.id)
-            self.assertEqual(saved_home["widget_settings"]["weather"]["provider"], "fake")
+            self.assertEqual(saved_home["widget_settings"]["module_settings"]["weather"]["weather"]["provider"], "fake")
             saved_nested = saved_home["widget_settings"]["module_settings"]["weather"]["weather"]
             self.assertEqual(saved_nested["provider"], "fake")
 
@@ -3553,7 +3552,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 "longitude": -2.59,
                 "location_provider": "nominatim",
             }
-            home.widget_settings["weather"] = dict(location)
+            home.widget_settings["module_settings"]["weather"]["weather"] = dict(location)
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": dict(location)}
             }
@@ -3562,14 +3561,14 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertTrue(
                 self._wait_until(
-                    lambda: home.widget_settings.get("weather", {}).get("provider") == "fake"
+                    lambda: home.widget_settings.get("module_settings", {}).get("weather", {}).get("weather", {}).get("provider") == "fake"
                 )
             )
             self.assertEqual(weather.calls, [])
             self.assertEqual(len(weather.coordinate_calls), 1)
             self.assertEqual(weather.coordinate_calls[0].provider, "nominatim")
-            self.assertEqual(home.widget_settings["weather"]["country"], "United Kingdom")
-            self.assertEqual(home.widget_settings["weather"]["latitude"], 51.45)
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["country"], "United Kingdom")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["latitude"], 51.45)
 
     def test_settings_save_immediately_refreshes_new_weather_location(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3592,7 +3591,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 "longitude": -2.59,
                 "location_provider": "open-meteo",
             }
-            home.widget_settings["weather"] = dict(location)
+            home.widget_settings["module_settings"]["weather"]["weather"] = dict(location)
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": dict(location)}
             }
@@ -3615,7 +3614,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             )
             home = app.model.home_tab()
             assert home is not None
-            home.widget_settings["weather"] = {"city": "london"}
+            home.widget_settings["module_settings"]["weather"]["weather"] = {"city": "london"}
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": {"city": "london"}}
             }
@@ -3624,11 +3623,11 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
 
             self.assertTrue(
                 self._wait_until(
-                    lambda: home.widget_settings.get("weather", {}).get("provider") == "fake"
+                    lambda: home.widget_settings.get("module_settings", {}).get("weather", {}).get("weather", {}).get("provider") == "fake"
                 )
             )
             self.assertEqual(weather.calls, ["london"])
-            self.assertEqual(home.widget_settings["weather"]["city"], "London")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["city"], "London")
 
     def test_home_weather_auto_refresh_skips_when_summary_exists(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3649,7 +3648,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 "provider": "cached",
                 "fetched_at": datetime.now().isoformat(timespec="seconds"),
             }
-            home.widget_settings["weather"] = cached
+            home.widget_settings["module_settings"]["weather"]["weather"] = cached
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": dict(cached)}
             }
@@ -3659,7 +3658,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             type(self).app.processEvents()
 
             self.assertEqual(weather.calls, [])
-            self.assertEqual(home.widget_settings["weather"]["provider"], "cached")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["provider"], "cached")
 
     def test_home_weather_auto_refreshes_when_cached_summary_is_stale(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -3680,7 +3679,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
                 "provider": "cached",
                 "fetched_at": (datetime.now() - timedelta(hours=2)).isoformat(timespec="seconds"),
             }
-            home.widget_settings["weather"] = cached
+            home.widget_settings["module_settings"]["weather"]["weather"] = cached
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": dict(cached)}
             }
@@ -3703,7 +3702,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             home = app.model.home_tab()
             assert home is not None
             manual = {"city": "London", "summary": "Bring an umbrella"}
-            home.widget_settings["weather"] = manual
+            home.widget_settings["module_settings"]["weather"]["weather"] = manual
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": dict(manual)}
             }
@@ -3727,7 +3726,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             )
             home = app.model.home_tab()
             assert home is not None
-            home.widget_settings["weather"] = {"city": "Paris", "summary": "Sunny · 20°C"}
+            home.widget_settings["module_settings"]["weather"]["weather"] = {"city": "Paris", "summary": "Sunny · 20°C"}
 
             with self.assertLogs("desktop_cleaner", level="INFO") as captured:
                 app._on_widget_weather_refresh_requested("paris")
@@ -3737,8 +3736,8 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertIn("weather refresh failed: error=RuntimeError", output)
             self.assertNotIn("paris", output.casefold())
             self.assertEqual(weather.calls, ["paris"])
-            self.assertEqual(home.widget_settings["weather"]["city"], "Paris")
-            self.assertEqual(home.widget_settings["weather"]["summary"], "Sunny · 20°C")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["city"], "Paris")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["summary"], "Sunny · 20°C")
 
 
     def test_home_weather_refresh_failure_sets_visible_error_state(self) -> None:
@@ -3754,7 +3753,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             )
             home = app.model.home_tab()
             assert home is not None
-            home.widget_settings["weather"] = {"city": "Paris", "summary": "Sunny · 20°C"}
+            home.widget_settings["module_settings"]["weather"]["weather"] = {"city": "Paris", "summary": "Sunny · 20°C"}
             home.widget_settings["module_settings"] = {
                 "weather": {"weather": {"city": "Paris", "summary": "Sunny · 20°C"}}
             }
@@ -3762,9 +3761,9 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             app._on_widget_weather_refresh_requested("paris")
             self.assertTrue(self._wait_until(lambda: weather.calls == ["paris"]))
 
-            self.assertEqual(home.widget_settings["weather"]["city"], "Paris")
-            self.assertEqual(home.widget_settings["weather"]["summary"], "Sunny · 20°C")
-            self.assertIn("error", home.widget_settings["weather"])
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["city"], "Paris")
+            self.assertEqual(home.widget_settings["module_settings"]["weather"]["weather"]["summary"], "Sunny · 20°C")
+            self.assertIn("error", home.widget_settings["module_settings"]["weather"]["weather"])
             nested_weather = home.widget_settings["module_settings"]["weather"]["weather"]
             self.assertEqual(nested_weather["city"], "Paris")
             self.assertEqual(nested_weather["summary"], "Sunny · 20°C")
@@ -3791,7 +3790,7 @@ class DesktopCleanerApplicationTests(unittest.TestCase):
             self.assertLess(elapsed, 0.12)
             self.assertTrue(
                 self._wait_until(
-                    lambda: home.widget_settings.get("weather", {}).get("provider") == "slow-fake",
+                    lambda: home.widget_settings.get("module_settings", {}).get("weather", {}).get("weather", {}).get("provider") == "slow-fake",
                     timeout_ms=1000,
                 )
             )
