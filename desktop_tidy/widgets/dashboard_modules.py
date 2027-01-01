@@ -77,7 +77,7 @@ def default_dashboard_modules() -> tuple[WidgetSpec, ...]:
             layout_default_h=3,
             layout_max_w=8,
             layout_max_h=3,
-            size_tiers={"S": (2, 1), "M": (4, 2), "L": (8, 3)},
+            size_tiers={"S": (2, 1), "M": (4, 3), "L": (8, 3)},
             default_tier="M",
             settings_schema=(
                 SettingField(

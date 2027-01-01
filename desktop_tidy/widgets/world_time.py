@@ -3,8 +3,8 @@
 from PySide6.QtCore import QDateTime, QTime, QTimeZone, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QHBoxLayout,
-    QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFrame, QHBoxLayout,
+    QLabel, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget,
 )
 
 
@@ -38,12 +38,21 @@ class WorldTimeWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         clocks = QHBoxLayout()
+        clocks.setSpacing(14)
         self.labels = []
-        for _ in self.cities:
+        for index, _ in enumerate(self.cities):
+            if index:
+                divider = QFrame(self)
+                divider.setObjectName("HomeWorldDivider")
+                divider.setFixedWidth(1)
+                divider.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+                clocks.addWidget(divider)
             column = QVBoxLayout()
             column.setSpacing(2)
             name, time, offset, day = QLabel(), QLabel(), QLabel(), QLabel()
-            name.setProperty("class", "HomeModuleBody")
+            name.setProperty("class", "HomeWorldCity")
+            if index == 0:
+                name.setProperty("base_city", True)
             reading = QFont(self.font())
             reading.setPointSizeF(max(15, reading.pointSizeF() * 1.6))
             reading.setWeight(QFont.Weight.DemiBold)

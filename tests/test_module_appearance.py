@@ -69,7 +69,7 @@ def test_resolve_inherits_global_defaults():
     )
     assert resolved.accent_color == "#123456"
     assert resolved.opacity == 0.85
-    assert resolved.radius == 14
+    assert resolved.radius == 16
     assert resolved.density == "normal"
 
     defaulted = resolve_module_appearance({}, "weather")
@@ -102,7 +102,7 @@ def test_card_properties_and_stylesheet_cover_only_overridden_values():
     assert 'QFrame.HomeModuleCard[card_accent="#ff6b8b"]' in qss
     assert 'QFrame.HomeModuleCard[card_accent="#ff6b8b"]:hover' in qss
     assert 'QFrame.HomeModuleCard[card_opacity="0.90"]' in qss
-    assert "rgba(25, 24, 32, 230)" in qss
+    assert "rgba(21, 27, 38, 230)" in qss
     assert 'QFrame.HomeModuleCard[card_radius="6"]' in qss
     assert 'QFrame.HomeModuleCard[card_density="compact"] QLabel.HomeModuleTitle' in qss
     assert "card_density=\"compact\"] QLabel.HomeModuleTitle" in qss

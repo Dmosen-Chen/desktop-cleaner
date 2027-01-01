@@ -834,8 +834,8 @@ class WidgetPluginTests(unittest.TestCase):
 
         style = widget.styleSheet()
 
-        self.assertIn("border-radius: 14px", style)
-        self.assertNotIn("border-radius: 18px", style)
+        self.assertIn("border-radius: 16px", style)
+        self.assertNotIn("border-radius: 22px", style)
 
     def test_home_cards_paint_their_surface_inside_scroll_area(self) -> None:
         host = QWidget()

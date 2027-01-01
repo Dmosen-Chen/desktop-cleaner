@@ -22,6 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QBoxLayout,
     QColorDialog,
@@ -87,9 +88,11 @@ from desktop_tidy.widgets.module_settings import (
 )
 from desktop_tidy.widgets.module_appearance import (
     ACCENT_PRESETS,
+    DEFAULT_CARD_ACCENT,
+    DEFAULT_CARD_DENSITY,
+    DEFAULT_CARD_OPACITY,
+    DEFAULT_CARD_RADIUS,
     DENSITY_LABELS,
-    OPACITY_PRESETS,
-    RADIUS_PRESETS,
     get_module_appearance,
     normalize_module_appearance,
     set_module_appearance,
@@ -261,6 +264,22 @@ QWidget#DesktopCleanerSettings QScrollBar:vertical { width: 7px; margin: 0; back
 QWidget#DesktopCleanerSettings QScrollBar::handle:vertical { background: #465d78; min-height: 22px; border-radius: 3px; }
 QWidget#DesktopCleanerSettings QScrollBar::add-line:vertical, QWidget#DesktopCleanerSettings QScrollBar::sub-line:vertical { height: 0; }
 QWidget#DesktopCleanerSettings QScrollBar::add-page:vertical, QWidget#DesktopCleanerSettings QScrollBar::sub-page:vertical { background: transparent; }
+QWidget#DesktopCleanerSettings QFrame#HomeAppearancePanel { background: #1b2634; border: 1px solid #314154; border-radius: 8px; }
+QWidget#DesktopCleanerSettings QListWidget#HomeAppearanceModuleList { background: transparent; border: none; border-right: 1px solid #2b3a4b; border-radius: 0; padding: 8px 6px; outline: none; }
+QWidget#DesktopCleanerSettings QListWidget#HomeAppearanceModuleList::item { color: #b9c7d8; padding: 7px 8px; border-radius: 6px; margin: 1px 0; }
+QWidget#DesktopCleanerSettings QListWidget#HomeAppearanceModuleList::item:hover { background: #223142; }
+QWidget#DesktopCleanerSettings QListWidget#HomeAppearanceModuleList::item:selected { background: #1c4c70; color: #f2f6fb; }
+QWidget#DesktopCleanerSettings QStackedWidget#HomeAppearanceStack { background: transparent; border: none; }
+QWidget#DesktopCleanerSettings QLabel#HomeAppearanceInspectorTitle { font-size: 16px; font-weight: 650; color: #f2f6fb; }
+QWidget#DesktopCleanerSettings QLabel.HomeAppearanceStateChip { color: #9fb3c9; background: #223142; border: 1px solid #34495f; border-radius: 9px; padding: 2px 9px; font-size: 11px; }
+QWidget#DesktopCleanerSettings QLabel.HomeAppearanceStateChip[overridden="true"] { color: #d9efff; background: #1c4c70; border-color: #2aa8ff; }
+QWidget#DesktopCleanerSettings QLabel.HomeAppearanceFieldLabel { color: #93a1b4; font-size: 12px; }
+QWidget#DesktopCleanerSettings QLabel.HomeAppearanceValue { color: #8fa0b5; font-size: 12px; }
+QWidget#DesktopCleanerSettings QLabel.HomeAppearanceValue[overridden="true"] { color: #dff1ff; font-weight: 650; }
+QWidget#DesktopCleanerSettings QPushButton.HomeAppearanceInheritChip { padding: 2px 10px; border-radius: 11px; font-size: 11px; min-height: 18px; }
+QWidget#DesktopCleanerSettings QPushButton.HomeAppearanceResetLink { background: transparent; border: none; color: #6fa9d8; font-size: 11px; padding: 0 2px; min-height: 16px; }
+QWidget#DesktopCleanerSettings QPushButton.HomeAppearanceResetLink:hover { background: transparent; color: #bfe4ff; }
+QWidget#DesktopCleanerSettings QPushButton.HomeSettingsSegmentButton { padding: 2px 10px; min-height: 24px; font-size: 12px; }
 """.replace("__SETTINGS_CONTROL_MIN_HEIGHT__", str(SETTINGS_CONTROL_MIN_HEIGHT)).replace(
     "__SETTINGS_CHECKMARK__", _settings_checkmark_image()
 )
@@ -913,6 +932,73 @@ class HomeLayoutPreviewWidget(QWidget):
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 label,
             )
+
+class _HomeAppearancePreview(QFrame):
+    """Mini card that mirrors the resolved appearance of the selected module."""
+
+    _BASE_RGB = (21, 27, 38)
+
+    def __init__(self, name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("HomeAppearancePreview")
+        self.setProperty("class", "HomeAppearancePreview")
+        self.setFixedSize(196, 104)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(2)
+        self.title = QLabel(name, self)
+        self.title.setObjectName("HomeAppearancePreviewTitle")
+        self.subtitle = QLabel("卡片外观预览", self)
+        self.subtitle.setObjectName("HomeAppearancePreviewSubtitle")
+        layout.addWidget(self.title)
+        layout.addWidget(self.subtitle)
+        layout.addStretch(1)
+
+    def apply(
+        self,
+        *,
+        name: str,
+        accent: str,
+        accent_overridden: bool,
+        opacity: float,
+        radius: int,
+        density: str,
+    ) -> None:
+        try:
+            red, green, blue = (
+                int(accent[1:3], 16),
+                int(accent[3:5], 16),
+                int(accent[5:7], 16),
+            )
+        except (TypeError, ValueError):
+            red, green, blue = (42, 168, 255)
+        base_red, base_green, base_blue = self._BASE_RGB
+        alpha = round(max(0.35, min(1.0, opacity)) * 255)
+        border_alpha = 110 if accent_overridden else 40
+        title_size = {"compact": 13, "normal": 15, "comfortable": 17}.get(density, 15)
+        margins = {
+            "compact": (12, 10, 12, 10),
+            "normal": (14, 12, 14, 12),
+            "comfortable": (16, 14, 16, 14),
+        }.get(density, (14, 12, 14, 12))
+        layout = self.layout()
+        if layout is not None:
+            layout.setContentsMargins(*margins)
+            layout.setSpacing(6 if density == "comfortable" else 2)
+        self.title.setText(name)
+        self.setStyleSheet(
+            "QFrame.HomeAppearancePreview {"
+            f" background: rgba({base_red}, {base_green}, {base_blue}, {alpha});"
+            f" border: 1px solid rgba({red}, {green}, {blue}, {border_alpha});"
+            f" border-radius: {radius}px; }}"
+            "QLabel#HomeAppearancePreviewTitle {"
+            f" color: #f2f6fb; font-size: {title_size}px; font-weight: 700;"
+            " background: transparent; border: none; }"
+            "QLabel#HomeAppearancePreviewSubtitle {"
+            " color: rgba(200, 214, 230, 150); font-size: 11px;"
+            " background: transparent; border: none; }"
+        )
+
 
 class SettingsWindow(QWidget):
     PANEL_COUNT_ROLE = _PANEL_COUNT_ROLE
@@ -1941,24 +2027,20 @@ class SettingsWindow(QWidget):
         self._home_reduced_motion.setObjectName("HomeReducedMotion")
         modules_layout.addWidget(self._home_reduced_motion)
 
-        columns_header = QFrame(modules_group)
-        columns_header.setObjectName("HomeModuleSettingsHeader")
-        header_row = QHBoxLayout(columns_header)
-        header_row.setContentsMargins(8, 0, 8, 0)
-        header_row.setSpacing(6)
-        module_column = QLabel("模块", columns_header)
-        module_column.setProperty("class", "SettingsCaption")
-        header_row.addWidget(module_column, 1)
-        for title, width in (("档位", 96), ("宽度", 92), ("高度", 92), ("排序", 62)):
-            caption = QLabel(title, columns_header)
-            caption.setProperty("class", "SettingsCaption")
-            caption.setFixedWidth(width)
-            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            header_row.addWidget(caption)
-        modules_layout.addWidget(columns_header)
+        self._home_module_help = QLabel(
+            "勾选后显示在主页；S / M / L 为尺寸档位，切换时其他卡片自动让位。",
+            modules_group,
+        )
+        self._home_module_help.setProperty("class", "SettingsCaption")
+        self._home_module_help.setWordWrap(True)
+        modules_layout.addWidget(self._home_module_help)
 
         self._home_module_controls = {}
-        self._home_module_tier_combos: dict[str, QComboBox] = {}
+        self._home_module_tier_groups: dict[str, QButtonGroup] = {}
+        self._home_module_tier_buttons: dict[str, dict[str, QPushButton]] = {}
+        self._home_module_custom_buttons: dict[str, QPushButton] = {}
+        self._home_module_custom_rows: dict[str, QWidget] = {}
+        self._home_module_size_labels: dict[str, QLabel] = {}
         registry = BuiltinWidgetRegistry()
         self._home_module_order = [
             definition.id for definition in registry.home_plugin().module_definitions()
@@ -1966,29 +2048,45 @@ class SettingsWindow(QWidget):
         for definition in registry.home_plugin().module_definitions():
             row_host = QFrame(modules_group)
             row_host.setObjectName("HomeModuleSettingsRow")
-            row = QHBoxLayout(row_host)
-            row.setContentsMargins(8, 6, 8, 6)
+            row_layout = QVBoxLayout(row_host)
+            row_layout.setContentsMargins(8, 7, 8, 7)
+            row_layout.setSpacing(6)
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(6)
             toggle = QCheckBox(definition.display_name, row_host)
             toggle.setObjectName(f"HomeSettingsModuleToggle-{definition.id}")
-            tier_combo = QComboBox(row_host)
-            tier_combo.setObjectName(f"HomeSettingsModuleTier-{definition.id}")
-            tier_combo.setFixedWidth(96)
-            tier_combo.setToolTip("切换尺寸档位，其他模块会自动让位")
+            tier_group = QButtonGroup(row_host)
+            tier_group.setExclusive(True)
+            tier_buttons: dict[str, QPushButton] = {}
             for label, tier in definition.tier_choices():
-                tier_combo.addItem(label, tier)
-            if tier_combo.count() == 0:
-                tier_combo.addItem("自定义", "")
-            width_spin = QSpinBox(row_host)
-            width_spin.setObjectName(f"HomeSettingsModuleWidth-{definition.id}")
-            width_spin.setRange(definition.layout_min_w, definition.layout_max_w)
-            width_spin.setSuffix(" 宽")
-            width_spin.setFixedWidth(92)
-            height_spin = QSpinBox(row_host)
-            height_spin.setObjectName(f"HomeSettingsModuleHeight-{definition.id}")
-            height_spin.setRange(definition.layout_min_h, definition.layout_max_h)
-            height_spin.setSuffix(" 高")
-            height_spin.setFixedWidth(92)
+                short = label.split()[0] if " " in label else label
+                button = QPushButton(short, row_host)
+                button.setObjectName(f"HomeSettingsModuleTier-{definition.id}-{tier}")
+                button.setToolTip(f"{label}：切换后其他卡片自动让位")
+                button.setProperty("class", "HomeSettingsSegmentButton")
+                button.setCheckable(True)
+                button.setFixedWidth(32)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                tier_group.addButton(button)
+                tier_buttons[tier] = button
+                button.clicked.connect(
+                    lambda _checked=False, mid=definition.id, t=tier: self._on_home_module_tier_clicked(mid, t)
+                )
+            custom_button = QPushButton("自定义", row_host)
+            custom_button.setObjectName(f"HomeSettingsModuleCustom-{definition.id}")
+            custom_button.setProperty("class", "HomeSettingsSegmentButton")
+            custom_button.setCheckable(True)
+            custom_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            custom_button.setToolTip("手动设置宽度与高度")
+            custom_button.clicked.connect(
+                lambda checked=False, mid=definition.id: self._on_home_module_custom_clicked(mid, checked)
+            )
+            size_label = QLabel("", row_host)
+            size_label.setObjectName(f"HomeSettingsModuleSize-{definition.id}")
+            size_label.setProperty("class", "SettingsCaption")
+            size_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            size_label.setFixedWidth(40)
             up_button = QPushButton("", row_host)
             up_button.setObjectName(f"HomeSettingsModuleUp-{definition.id}")
             up_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowUp))
@@ -2006,13 +2104,47 @@ class SettingsWindow(QWidget):
                 lambda _checked=False, module_id=definition.id: self._move_home_settings_module(module_id, 1)
             )
             row.addWidget(toggle, 1)
-            row.addWidget(tier_combo)
-            row.addWidget(width_spin)
-            row.addWidget(height_spin)
+            for button in tier_buttons.values():
+                row.addWidget(button)
+            row.addWidget(custom_button)
+            row.addWidget(size_label)
+            row.addSpacing(2)
             row.addWidget(up_button)
             row.addWidget(down_button)
+            row_layout.addLayout(row)
+
+            custom_row_host = QWidget(row_host)
+            custom_row_host.setObjectName(f"HomeSettingsModuleCustomRow-{definition.id}")
+            custom_row = QHBoxLayout(custom_row_host)
+            custom_row.setContentsMargins(22, 0, 0, 0)
+            custom_row.setSpacing(6)
+            width_caption = QLabel("宽", custom_row_host)
+            width_caption.setProperty("class", "SettingsCaption")
+            width_spin = QSpinBox(custom_row_host)
+            width_spin.setObjectName(f"HomeSettingsModuleWidth-{definition.id}")
+            width_spin.setRange(definition.layout_min_w, definition.layout_max_w)
+            width_spin.setFixedWidth(64)
+            height_caption = QLabel("高", custom_row_host)
+            height_caption.setProperty("class", "SettingsCaption")
+            height_spin = QSpinBox(custom_row_host)
+            height_spin.setObjectName(f"HomeSettingsModuleHeight-{definition.id}")
+            height_spin.setRange(definition.layout_min_h, definition.layout_max_h)
+            height_spin.setFixedWidth(64)
+            custom_row.addWidget(width_caption)
+            custom_row.addWidget(width_spin)
+            custom_row.addSpacing(4)
+            custom_row.addWidget(height_caption)
+            custom_row.addWidget(height_spin)
+            custom_row.addStretch(1)
+            custom_row_host.setVisible(False)
+            row_layout.addWidget(custom_row_host)
+
             modules_layout.addWidget(row_host)
-            self._home_module_tier_combos[definition.id] = tier_combo
+            self._home_module_tier_groups[definition.id] = tier_group
+            self._home_module_tier_buttons[definition.id] = tier_buttons
+            self._home_module_custom_buttons[definition.id] = custom_button
+            self._home_module_custom_rows[definition.id] = custom_row_host
+            self._home_module_size_labels[definition.id] = size_label
             self._home_module_controls[definition.id] = (
                 toggle,
                 width_spin,
@@ -2104,17 +2236,14 @@ class SettingsWindow(QWidget):
             toggle.toggled.connect(self._refresh_home_layout_preview)
             width_spin.valueChanged.connect(self._refresh_home_layout_preview)
             height_spin.valueChanged.connect(self._refresh_home_layout_preview)
-        for module_id, tier_combo in self._home_module_tier_combos.items():
-            tier_combo.currentIndexChanged.connect(
-                lambda _index, mid=module_id: self._on_home_module_tier_changed(mid)
-            )
+        for module_id in self._home_module_tier_buttons:
             controls = self._home_module_controls.get(module_id)
             if controls is not None:
                 controls[1].valueChanged.connect(
-                    lambda _value, mid=module_id: self._sync_home_module_tier_combo(mid)
+                    lambda _value, mid=module_id: self._sync_home_module_tier_buttons(mid)
                 )
                 controls[2].valueChanged.connect(
-                    lambda _value, mid=module_id: self._sync_home_module_tier_combo(mid)
+                    lambda _value, mid=module_id: self._sync_home_module_tier_buttons(mid)
                 )
         self._select_home_settings_section(0)
         layout.addStretch(1)
@@ -2126,67 +2255,53 @@ class SettingsWindow(QWidget):
 
     # -- per-card appearance overrides ------------------------------------
     def _build_home_appearance_section(self, specs: object) -> QWidget:
-        """Render one appearance row per module; unset values inherit global S7."""
+        """Master-detail appearance inspector: module list + per-card controls."""
         page = QWidget(self._home_settings_section_stack)
         page.setObjectName("HomeSettingsAppearanceSection")
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(10)
 
-        group = QGroupBox("单卡外观", page)
-        group.setToolTip("只覆盖单独卡片的样式，未设置项继承全局外观。")
-        grid = QGridLayout(group)
-        grid.setContentsMargins(12, 10, 12, 10)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
-        for column, title in enumerate(("模块", "强调色", "不透明度", "圆角", "密度")):
-            caption = QLabel(title, group)
-            caption.setProperty("class", "SettingsCaption")
-            if column > 0:
-                caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            grid.addWidget(caption, 0, column)
+        panel = QFrame(page)
+        panel.setObjectName("HomeAppearancePanel")
+        panel_layout = QHBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(0)
 
-        self._home_appearance_controls: dict[str, dict[str, QComboBox]] = {}
-        for row, spec in enumerate(specs, start=1):
-            name = QLabel(spec.display_name, group)
-            grid.addWidget(name, row, 0)
-            accent = QComboBox(group)
-            accent.setObjectName(f"HomeAppearanceAccent-{spec.id}")
-            for label, value in ACCENT_PRESETS:
-                accent.addItem("继承全局" if value == "" else label, value)
-            opacity = QComboBox(group)
-            opacity.setObjectName(f"HomeAppearanceOpacity-{spec.id}")
-            for label, value in OPACITY_PRESETS:
-                opacity.addItem(
-                    "继承全局" if value == "" else label,
-                    "" if value == "" else float(value),
-                )
-            radius = QComboBox(group)
-            radius.setObjectName(f"HomeAppearanceRadius-{spec.id}")
-            for label, value in RADIUS_PRESETS:
-                radius.addItem(
-                    "继承全局" if value == "" else label,
-                    "" if value == "" else int(value),
-                )
-            density = QComboBox(group)
-            density.setObjectName(f"HomeAppearanceDensity-{spec.id}")
-            density.addItem("继承全局", "")
-            for label, value in DENSITY_LABELS:
-                density.addItem(label, value)
-            for column, combo in enumerate((accent, opacity, radius, density), start=1):
-                combo.setMinimumWidth(104)
-                grid.addWidget(combo, row, column)
-                combo.currentIndexChanged.connect(self._refresh_home_layout_preview)
-            self._home_appearance_controls[spec.id] = {
-                "accent_color": accent,
-                "opacity": opacity,
-                "radius": radius,
-                "density": density,
-            }
-        grid.setColumnStretch(0, 1)
-        page_layout.addWidget(group)
+        self._home_appearance_list = QListWidget(panel)
+        self._home_appearance_list.setObjectName("HomeAppearanceModuleList")
+        self._home_appearance_list.setFixedWidth(172)
+        self._home_appearance_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._home_appearance_list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        panel_layout.addWidget(self._home_appearance_list)
+
+        self._home_appearance_stack = QStackedWidget(panel)
+        self._home_appearance_stack.setObjectName("HomeAppearanceStack")
+        panel_layout.addWidget(self._home_appearance_stack, 1)
+
+        self._home_appearance_controls: dict[str, dict[str, object]] = {}
+        self._home_appearance_specs = {spec.id: spec for spec in specs}
+        self._home_appearance_module_ids: list[str] = []
+        for spec in specs:
+            self._home_appearance_module_ids.append(spec.id)
+            item = QListWidgetItem(spec.display_name)
+            item.setData(Qt.ItemDataRole.UserRole, spec.id)
+            self._home_appearance_list.addItem(item)
+            self._home_appearance_stack.addWidget(
+                self._build_home_appearance_inspector(spec)
+            )
+        self._home_appearance_list.currentRowChanged.connect(
+            self._home_appearance_stack.setCurrentIndex
+        )
+        if self._home_appearance_module_ids:
+            self._home_appearance_list.setCurrentRow(0)
+
+        page_layout.addWidget(panel)
         hint = QLabel(
-            "未设置的项目继承全局 S7 外观；强调色会实时反映到“布局”预览中，应用后主标签页卡片一并生效。",
+            "左侧选择卡片，右侧调整外观；未改动的项目继承全局 S7 外观。"
+            "强调色会实时反映到“布局”预览，应用后主页卡片生效。",
             page,
         )
         hint.setProperty("class", "SettingsCaption")
@@ -2195,50 +2310,395 @@ class SettingsWindow(QWidget):
         page_layout.addStretch(1)
         return page
 
+    def _build_home_appearance_inspector(self, spec: object) -> QWidget:
+        page = QWidget(self._home_appearance_stack)
+        page.setObjectName(f"HomeAppearanceInspector-{spec.id}")
+        outer = QHBoxLayout(page)
+        outer.setContentsMargins(18, 14, 18, 14)
+        outer.setSpacing(18)
+
+        column = QVBoxLayout()
+        column.setSpacing(12)
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        title = QLabel(spec.display_name, page)
+        title.setObjectName("HomeAppearanceInspectorTitle")
+        state = QLabel("继承全局", page)
+        state.setObjectName(f"HomeAppearanceState-{spec.id}")
+        state.setProperty("class", "HomeAppearanceStateChip")
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(state)
+        column.addLayout(header)
+
+        controls: dict[str, object] = {}
+
+        accent_caption = QLabel("强调色", page)
+        accent_caption.setProperty("class", "HomeAppearanceFieldLabel")
+        accent_caption.setFixedWidth(62)
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(8)
+        accent_row.addWidget(accent_caption)
+        accent_group = QButtonGroup(page)
+        accent_group.setExclusive(True)
+        inherit_chip = QPushButton("继承", page)
+        inherit_chip.setObjectName(f"HomeAppearanceAccent-{spec.id}-inherit")
+        inherit_chip.setProperty("class", "HomeAppearanceInheritChip")
+        inherit_chip.setCheckable(True)
+        inherit_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        inherit_chip.setToolTip("跟随全局强调色")
+        accent_group.addButton(inherit_chip)
+        accent_row.addWidget(inherit_chip)
+        for label, value in ACCENT_PRESETS:
+            if not value:
+                continue
+            swatch = QPushButton(page)
+            swatch.setObjectName(
+                f"HomeAppearanceAccent-{spec.id}-{value.lstrip('#')}"
+            )
+            swatch.setCheckable(True)
+            swatch.setCursor(Qt.CursorShape.PointingHandCursor)
+            swatch.setToolTip(label)
+            swatch.setFixedSize(22, 22)
+            swatch.setProperty("accent_value", value)
+            swatch.setStyleSheet(
+                f"QPushButton {{ background-color: {value};"
+                " border: 2px solid rgba(255, 255, 255, 30); border-radius: 11px;"
+                " padding: 0; min-width: 22px; max-width: 22px;"
+                " min-height: 22px; max-height: 22px; }"
+                "QPushButton:hover { border: 2px solid rgba(255, 255, 255, 170); }"
+                "QPushButton:checked { border: 2px solid #f2f6fb; }"
+            )
+            accent_group.addButton(swatch)
+            accent_row.addWidget(swatch)
+        accent_row.addStretch(1)
+        column.addLayout(accent_row)
+        controls["accent_group"] = accent_group
+        controls["accent_inherit"] = inherit_chip
+        accent_group.buttonClicked.connect(
+            lambda _button, mid=spec.id: self._on_home_appearance_edited(mid)
+        )
+
+        opacity_slider = QSlider(Qt.Orientation.Horizontal, page)
+        opacity_slider.setObjectName(f"HomeAppearanceOpacity-{spec.id}")
+        opacity_slider.setRange(50, 100)
+        opacity_slider.setSingleStep(1)
+        opacity_slider.setPageStep(5)
+        opacity_slider.setFixedWidth(220)
+        opacity_slider.setToolTip("卡片背景不透明度")
+        opacity_value = QLabel("", page)
+        opacity_value.setObjectName(f"HomeAppearanceOpacityValue-{spec.id}")
+        opacity_value.setProperty("class", "HomeAppearanceValue")
+        opacity_value.setFixedWidth(44)
+        opacity_reset = QPushButton("重置", page)
+        opacity_reset.setObjectName(f"HomeAppearanceResetOpacity-{spec.id}")
+        opacity_reset.setProperty("class", "HomeAppearanceResetLink")
+        opacity_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        opacity_reset.setToolTip("恢复继承全局")
+        column.addLayout(
+            self._home_appearance_slider_row(
+                page, "不透明度", opacity_slider, opacity_value, opacity_reset
+            )
+        )
+        controls["opacity"] = opacity_slider
+        controls["opacity_value"] = opacity_value
+        controls["opacity_reset"] = opacity_reset
+        opacity_slider.valueChanged.connect(
+            lambda _value, mid=spec.id: self._on_home_appearance_slider(mid, "opacity")
+        )
+        opacity_reset.clicked.connect(
+            lambda _checked=False, mid=spec.id: self._reset_home_appearance_field(
+                mid, "opacity"
+            )
+        )
+
+        radius_slider = QSlider(Qt.Orientation.Horizontal, page)
+        radius_slider.setObjectName(f"HomeAppearanceRadius-{spec.id}")
+        radius_slider.setRange(0, 24)
+        radius_slider.setSingleStep(1)
+        radius_slider.setPageStep(4)
+        radius_slider.setFixedWidth(220)
+        radius_slider.setToolTip("卡片圆角半径（像素）")
+        radius_value = QLabel("", page)
+        radius_value.setObjectName(f"HomeAppearanceRadiusValue-{spec.id}")
+        radius_value.setProperty("class", "HomeAppearanceValue")
+        radius_value.setFixedWidth(44)
+        radius_reset = QPushButton("重置", page)
+        radius_reset.setObjectName(f"HomeAppearanceResetRadius-{spec.id}")
+        radius_reset.setProperty("class", "HomeAppearanceResetLink")
+        radius_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        radius_reset.setToolTip("恢复继承全局")
+        column.addLayout(
+            self._home_appearance_slider_row(
+                page, "圆角", radius_slider, radius_value, radius_reset
+            )
+        )
+        controls["radius"] = radius_slider
+        controls["radius_value"] = radius_value
+        controls["radius_reset"] = radius_reset
+        radius_slider.valueChanged.connect(
+            lambda _value, mid=spec.id: self._on_home_appearance_slider(mid, "radius")
+        )
+        radius_reset.clicked.connect(
+            lambda _checked=False, mid=spec.id: self._reset_home_appearance_field(
+                mid, "radius"
+            )
+        )
+
+        density_caption = QLabel("密度", page)
+        density_caption.setProperty("class", "HomeAppearanceFieldLabel")
+        density_caption.setFixedWidth(62)
+        density_row = QHBoxLayout()
+        density_row.setSpacing(6)
+        density_row.addWidget(density_caption)
+        density_group = QButtonGroup(page)
+        density_group.setExclusive(True)
+        density_buttons: dict[str, QPushButton] = {}
+        density_options = (("跟随全局", ""),) + tuple(
+            (label, value) for label, value in DENSITY_LABELS
+        )
+        for label, value in density_options:
+            button = QPushButton(label, page)
+            button.setObjectName(
+                f"HomeAppearanceDensity-{spec.id}-{value or 'inherit'}"
+            )
+            button.setProperty("class", "HomeSettingsSegmentButton")
+            button.setProperty("density_value", value)
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            density_group.addButton(button)
+            density_row.addWidget(button)
+            density_buttons[value] = button
+        density_row.addStretch(1)
+        column.addLayout(density_row)
+        controls["density_group"] = density_group
+        controls["density_buttons"] = density_buttons
+        density_group.buttonClicked.connect(
+            lambda _button, mid=spec.id: self._on_home_appearance_edited(mid)
+        )
+
+        column.addStretch(1)
+
+        preview = _HomeAppearancePreview(spec.display_name, page)
+        preview.setObjectName(f"HomeAppearancePreview-{spec.id}")
+        outer.addLayout(column, 1)
+        outer.addWidget(preview, 0, Qt.AlignmentFlag.AlignTop)
+
+        controls["state"] = state
+        controls["preview"] = preview
+        self._home_appearance_controls[spec.id] = controls
+        return page
+
     @staticmethod
-    def _select_home_combo_data(combo: QComboBox, data: object, label: str = "") -> None:
-        blocked = combo.blockSignals(True)
-        index = combo.findData(data)
-        if index < 0:
-            combo.addItem(label or str(data), data)
-            index = combo.findData(data)
-        combo.setCurrentIndex(max(0, index))
-        combo.blockSignals(blocked)
+    def _home_appearance_slider_row(
+        page: QWidget,
+        caption: str,
+        slider: QSlider,
+        value_label: QLabel,
+        reset_button: QPushButton,
+    ) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        label = QLabel(caption, page)
+        label.setProperty("class", "HomeAppearanceFieldLabel")
+        label.setFixedWidth(62)
+        row.addWidget(label)
+        row.addWidget(slider)
+        row.addWidget(value_label)
+        row.addWidget(reset_button)
+        row.addStretch(1)
+        return row
+
+    def _home_appearance_payload_for(self, module_id: str) -> dict[str, object]:
+        controls = self._home_appearance_controls.get(module_id)
+        if controls is None:
+            return {}
+        payload: dict[str, object] = {}
+        accent_button = controls["accent_group"].checkedButton()
+        accent = accent_button.property("accent_value") if accent_button is not None else None
+        if isinstance(accent, str) and accent:
+            payload["accent_color"] = accent
+        opacity_slider = controls["opacity"]
+        if bool(opacity_slider.property("overridden")):
+            payload["opacity"] = round(int(opacity_slider.value()) / 100, 2)
+        radius_slider = controls["radius"]
+        if bool(radius_slider.property("overridden")):
+            payload["radius"] = int(radius_slider.value())
+        density_button = controls["density_group"].checkedButton()
+        density = density_button.property("density_value") if density_button is not None else ""
+        if isinstance(density, str) and density:
+            payload["density"] = density
+        return payload
+
+    def _apply_home_appearance_payload(
+        self,
+        module_id: str,
+        payload: dict[str, object],
+    ) -> None:
+        controls = self._home_appearance_controls.get(module_id)
+        if controls is None:
+            return
+        accent = str(payload.get("accent_color") or "")
+        accent_target = controls["accent_inherit"]
+        for button in controls["accent_group"].buttons():
+            value = button.property("accent_value")
+            if isinstance(value, str) and value == accent:
+                accent_target = button
+                break
+        accent_target.setChecked(True)
+
+        opacity = payload.get("opacity")
+        self._set_home_appearance_slider(
+            module_id,
+            "opacity",
+            round(
+                float(opacity) * 100
+                if opacity is not None
+                else DEFAULT_CARD_OPACITY * 100
+            ),
+            opacity is not None,
+        )
+        radius = payload.get("radius")
+        self._set_home_appearance_slider(
+            module_id,
+            "radius",
+            int(radius) if radius is not None else int(DEFAULT_CARD_RADIUS),
+            radius is not None,
+        )
+
+        density = str(payload.get("density") or "")
+        density_buttons = controls["density_buttons"]
+        target = density_buttons.get(density) or density_buttons[""]
+        target.setChecked(True)
+
+    def _set_home_appearance_slider(
+        self,
+        module_id: str,
+        key: str,
+        value: int,
+        overridden: bool,
+    ) -> None:
+        controls = self._home_appearance_controls.get(module_id)
+        if controls is None:
+            return
+        slider = controls[key]
+        blocked = slider.blockSignals(True)
+        slider.setValue(int(value))
+        slider.blockSignals(blocked)
+        slider.setProperty("overridden", bool(overridden))
+
+    def _on_home_appearance_slider(self, module_id: str, key: str) -> None:
+        controls = self._home_appearance_controls.get(module_id)
+        if controls is None:
+            return
+        controls[key].setProperty("overridden", True)
+        self._on_home_appearance_edited(module_id)
+
+    def _reset_home_appearance_field(self, module_id: str, key: str) -> None:
+        controls = self._home_appearance_controls.get(module_id)
+        if controls is None:
+            return
+        if key == "opacity":
+            self._set_home_appearance_slider(
+                module_id, "opacity", round(DEFAULT_CARD_OPACITY * 100), False
+            )
+        else:
+            self._set_home_appearance_slider(
+                module_id, "radius", int(DEFAULT_CARD_RADIUS), False
+            )
+        self._on_home_appearance_edited(module_id)
+
+    def _on_home_appearance_edited(self, module_id: str) -> None:
+        self._refresh_home_appearance_inspector(module_id)
+        self._refresh_home_layout_preview()
+        self._mark_dirty()
+
+    def _resolved_home_appearance(self, module_id: str) -> dict[str, object]:
+        payload = self._home_appearance_payload_for(module_id)
+        spec = self._home_appearance_specs.get(module_id)
+        fallback_accent = DEFAULT_CARD_ACCENT
+        if spec is not None:
+            spec_color = spec.visual_overrides.get("preview_color")
+            if spec_color:
+                fallback_accent = str(spec_color)
+        return {
+            "accent": str(payload.get("accent_color") or fallback_accent),
+            "accent_overridden": "accent_color" in payload,
+            "opacity": float(payload.get("opacity") or DEFAULT_CARD_OPACITY),
+            "radius": int(payload.get("radius", DEFAULT_CARD_RADIUS)),
+            "density": str(payload.get("density") or DEFAULT_CARD_DENSITY),
+            "payload": payload,
+        }
+
+    def _refresh_home_appearance_inspector(self, module_id: str) -> None:
+        controls = self._home_appearance_controls.get(module_id)
+        spec = self._home_appearance_specs.get(module_id)
+        if controls is None or spec is None:
+            return
+        resolved = self._resolved_home_appearance(module_id)
+        payload = resolved["payload"]
+
+        chip = controls["state"]
+        chip.setText("继承全局" if not payload else f"已覆盖 {len(payload)} 项")
+        chip.setProperty("overridden", bool(payload))
+        chip.style().unpolish(chip)
+        chip.style().polish(chip)
+
+        opacity_slider = controls["opacity"]
+        opacity_overridden = bool(opacity_slider.property("overridden"))
+        opacity_value = controls["opacity_value"]
+        opacity_value.setText(f"{int(opacity_slider.value())}%")
+        opacity_value.setProperty("overridden", opacity_overridden)
+        opacity_value.style().unpolish(opacity_value)
+        opacity_value.style().polish(opacity_value)
+        controls["opacity_reset"].setVisible(opacity_overridden)
+
+        radius_slider = controls["radius"]
+        radius_overridden = bool(radius_slider.property("overridden"))
+        radius_value = controls["radius_value"]
+        radius_value.setText(f"{int(radius_slider.value())} px")
+        radius_value.setProperty("overridden", radius_overridden)
+        radius_value.style().unpolish(radius_value)
+        radius_value.style().polish(radius_value)
+        controls["radius_reset"].setVisible(radius_overridden)
+
+        preview = controls["preview"]
+        preview.apply(
+            name=spec.display_name,
+            accent=str(resolved["accent"]),
+            accent_overridden=bool(resolved["accent_overridden"]),
+            opacity=float(resolved["opacity"]),
+            radius=int(resolved["radius"]),
+            density=str(resolved["density"]),
+        )
+        if module_id in self._home_appearance_module_ids:
+            row = self._home_appearance_module_ids.index(module_id)
+            item = self._home_appearance_list.item(row)
+            if item is not None:
+                item.setIcon(self._home_appearance_swatch_icon(str(resolved["accent"])))
+
+    @staticmethod
+    def _home_appearance_swatch_icon(color: str) -> QIcon:
+        pixmap = QPixmap(14, 14)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(2, 2, 10, 10)
+        painter.end()
+        return QIcon(pixmap)
 
     def _sync_home_appearance_controls(self, settings: dict[str, object]) -> None:
-        for module_id, controls in getattr(self, "_home_appearance_controls", {}).items():
+        for module_id in list(getattr(self, "_home_appearance_controls", {})):
             payload = get_module_appearance(settings, module_id)
-            accent = str(payload.get("accent_color") or "")
-            self._select_home_combo_data(
-                controls["accent_color"], accent, "自定义"
-            )
-            opacity = payload.get("opacity")
-            self._select_home_combo_data(
-                controls["opacity"], "" if opacity is None else float(opacity)
-            )
-            radius = payload.get("radius")
-            self._select_home_combo_data(
-                controls["radius"], "" if radius is None else int(radius)
-            )
-            self._select_home_combo_data(
-                controls["density"], str(payload.get("density") or "")
-            )
+            self._apply_home_appearance_payload(module_id, payload)
+            self._refresh_home_appearance_inspector(module_id)
 
     def _write_home_appearance_controls(self, settings: dict[str, object]) -> None:
-        for module_id, controls in getattr(self, "_home_appearance_controls", {}).items():
-            payload: dict[str, object] = {}
-            accent = controls["accent_color"].currentData()
-            if isinstance(accent, str) and accent:
-                payload["accent_color"] = accent
-            opacity = controls["opacity"].currentData()
-            if opacity not in ("", None):
-                payload["opacity"] = opacity
-            radius = controls["radius"].currentData()
-            if radius not in ("", None):
-                payload["radius"] = radius
-            density = controls["density"].currentData()
-            if isinstance(density, str) and density:
-                payload["density"] = density
+        for module_id in list(getattr(self, "_home_appearance_controls", {})):
+            payload = self._home_appearance_payload_for(module_id)
             set_module_appearance(settings, module_id, payload or None)
         normalize_module_appearance(settings)
 
@@ -2683,8 +3143,8 @@ class SettingsWindow(QWidget):
             value = definition.visual_overrides.get("preview_color")
             if value:
                 colors[definition.id] = str(value)
-        for module_id, controls in getattr(self, "_home_appearance_controls", {}).items():
-            accent = controls["accent_color"].currentData()
+        for module_id in getattr(self, "_home_appearance_controls", {}):
+            accent = self._home_appearance_payload_for(module_id).get("accent_color")
             if isinstance(accent, str) and accent:
                 colors[module_id] = accent
         return colors
@@ -2744,11 +3204,20 @@ class SettingsWindow(QWidget):
             ] + remainder
         for module_id, controls in self._home_module_controls.items():
             toggle, width_spin, height_spin, up_button, down_button = controls
+            custom_button = self._home_module_custom_buttons.get(module_id)
+            if custom_button is not None:
+                blocked_custom = custom_button.blockSignals(True)
+                custom_button.setChecked(False)
+                custom_button.blockSignals(blocked_custom)
             toggle.setChecked(module_id in visible_modules)
             width, height = self._home_span_value(settings, module_id)
+            blocked_width = width_spin.blockSignals(True)
+            blocked_height = height_spin.blockSignals(True)
             width_spin.setValue(width)
             height_spin.setValue(height)
-            self._sync_home_module_tier_combo(module_id)
+            width_spin.blockSignals(blocked_width)
+            height_spin.blockSignals(blocked_height)
+            self._sync_home_module_tier_buttons(module_id)
         self._sync_home_order_buttons()
         self._sync_home_schema_fields(settings)
         self._sync_home_appearance_controls(settings)
@@ -2873,32 +3342,52 @@ class SettingsWindow(QWidget):
             self._home_preview_colors(),
         )
 
-    def _sync_home_module_tier_combo(self, module_id: str) -> None:
-        combo = self._home_module_tier_combos.get(module_id)
+    def _sync_home_module_tier_buttons(self, module_id: str) -> None:
         controls = self._home_module_controls.get(module_id)
-        if combo is None or controls is None:
+        definition = self._home_module_specs.get(module_id)
+        buttons = self._home_module_tier_buttons.get(module_id)
+        if controls is None or definition is None or buttons is None:
             return
         _toggle, width_spin, height_spin, _up_button, _down_button = controls
-        definition = self._home_module_specs.get(module_id)
-        tier = (
-            definition.tier_for_size(width_spin.value(), height_spin.value())
-            if definition is not None
-            else ""
-        )
-        self._select_home_combo_data(combo, tier, "自定义")
+        width = width_spin.value()
+        height = height_spin.value()
+        custom_button = self._home_module_custom_buttons.get(module_id)
+        custom_row = self._home_module_custom_rows.get(module_id)
+        custom_active = bool(custom_button is not None and custom_button.isChecked())
+        tier = "" if custom_active else definition.tier_for_size(width, height)
+        custom_selected = bool(custom_active or not tier)
+        if custom_button is not None:
+            blocked = custom_button.blockSignals(True)
+            custom_button.setChecked(custom_selected)
+            custom_button.blockSignals(blocked)
+        if custom_row is not None:
+            custom_row.setVisible(custom_selected)
+        group = self._home_module_tier_groups.get(module_id)
+        if group is not None:
+            group.setExclusive(False)
+        for key, button in buttons.items():
+            blocked = button.blockSignals(True)
+            button.setChecked(key == tier)
+            button.blockSignals(blocked)
+        if group is not None:
+            group.setExclusive(True)
+        label = self._home_module_size_labels.get(module_id)
+        if label is not None:
+            label.setText(f"{width}×{height}")
 
-    def _on_home_module_tier_changed(self, module_id: str) -> None:
-        combo = self._home_module_tier_combos.get(module_id)
+    def _on_home_module_tier_clicked(self, module_id: str, tier: str) -> None:
         definition = self._home_module_specs.get(module_id)
         controls = self._home_module_controls.get(module_id)
-        if combo is None or definition is None or controls is None:
-            return
-        tier = combo.currentData()
-        if not isinstance(tier, str) or not tier:
+        if definition is None or controls is None:
             return
         span = definition.tier_span(tier)
         if span is None:
             return
+        custom_button = self._home_module_custom_buttons.get(module_id)
+        if custom_button is not None and custom_button.isChecked():
+            blocked = custom_button.blockSignals(True)
+            custom_button.setChecked(False)
+            custom_button.blockSignals(blocked)
         _toggle, width_spin, height_spin, _up_button, _down_button = controls
         width = max(width_spin.minimum(), min(width_spin.maximum(), span[0]))
         height = max(height_spin.minimum(), min(height_spin.maximum(), span[1]))
@@ -2908,6 +3397,19 @@ class SettingsWindow(QWidget):
         height_spin.setValue(height)
         width_spin.blockSignals(blocked_width)
         height_spin.blockSignals(blocked_height)
+        self._sync_home_module_tier_buttons(module_id)
+        self._refresh_home_layout_preview()
+
+    def _on_home_module_custom_clicked(self, module_id: str, checked: bool) -> None:
+        if checked:
+            group = self._home_module_tier_groups.get(module_id)
+            buttons = self._home_module_tier_buttons.get(module_id, {})
+            if group is not None:
+                group.setExclusive(False)
+                for button in buttons.values():
+                    button.setChecked(False)
+                group.setExclusive(True)
+        self._sync_home_module_tier_buttons(module_id)
         self._refresh_home_layout_preview()
 
     def _move_home_settings_module(self, module_id: str, delta: int) -> None:
@@ -2939,10 +3441,20 @@ class SettingsWindow(QWidget):
         default_visible = set(defaults.get("modules", []))
         for module_id, controls in self._home_module_controls.items():
             toggle, width_spin, height_spin, _up_button, _down_button = controls
+            custom_button = self._home_module_custom_buttons.get(module_id)
+            if custom_button is not None:
+                blocked_custom = custom_button.blockSignals(True)
+                custom_button.setChecked(False)
+                custom_button.blockSignals(blocked_custom)
             default_width, default_height = self._home_default_span_value(module_id)
             toggle.setChecked(module_id in default_visible)
+            blocked_width = width_spin.blockSignals(True)
+            blocked_height = height_spin.blockSignals(True)
             width_spin.setValue(default_width)
             height_spin.setValue(default_height)
+            width_spin.blockSignals(blocked_width)
+            height_spin.blockSignals(blocked_height)
+            self._sync_home_module_tier_buttons(module_id)
         self._home_layout_reset_requested = True
         self._sync_home_order_buttons()
         self._refresh_home_layout_preview()

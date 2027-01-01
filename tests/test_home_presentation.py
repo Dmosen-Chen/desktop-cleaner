@@ -16,9 +16,9 @@ def test_shared_card_tokens_define_consistent_hierarchy_and_spacing() -> None:
     compact = home_card_metrics(compact_empty=False, compact_card=True)
     empty = home_card_metrics(compact_empty=True, compact_card=False)
 
-    assert regular.margins == (16, 13, 16, 11)
-    assert regular.spacing == 8
-    assert compact.spacing == 6
+    assert regular.margins == (18, 15, 18, 15)
+    assert regular.spacing == 10
+    assert compact.spacing == 8
     assert empty.maximum_height == 132
     assert HOME_CARD_TITLE_FONT_SIZE > HOME_MUTED_FONT_SIZE
     assert HOME_INLINE_BUTTON_HEIGHT == 32

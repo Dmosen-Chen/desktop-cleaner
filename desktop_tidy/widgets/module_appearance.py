@@ -19,10 +19,11 @@ from typing import Any, Mapping
 MODULE_APPEARANCE_KEY = "module_appearance"
 
 DEFAULT_CARD_ACCENT = "#2aa8ff"
-DEFAULT_CARD_RADIUS = 14
+DEFAULT_CARD_RADIUS = 16
 DEFAULT_CARD_DENSITY = "normal"
-BASE_CARD_RGB = (25, 24, 32)
-BASE_CARD_ALPHA = 207
+DEFAULT_CARD_OPACITY = 0.89
+BASE_CARD_RGB = (21, 27, 38)
+BASE_CARD_ALPHA = 226
 
 MIN_OPACITY = 0.35
 MAX_OPACITY = 1.0
@@ -235,12 +236,12 @@ def appearance_stylesheet(appearance: Mapping[str, object]) -> str:
         red, green, blue = _rgb(accent)
         rules.append(
             f"{_card_selector('card_accent', accent)} {{\n"
-            f"    border: 1px solid rgba({red}, {green}, {blue}, 72);\n"
+            f"    border: 1px solid rgba({red}, {green}, {blue}, 86);\n"
             "}"
         )
         rules.append(
             f"{_card_selector('card_accent', accent, ':hover')} {{\n"
-            f"    border: 1px solid rgba({red}, {green}, {blue}, 190);\n"
+            f"    border: 1px solid rgba({red}, {green}, {blue}, 200);\n"
             "}"
         )
     for value in sorted(opacities, key=float, reverse=True):
@@ -256,7 +257,7 @@ def appearance_stylesheet(appearance: Mapping[str, object]) -> str:
             f"    border-radius: {value}px;\n"
             "}"
         )
-    density_title_sizes = {"compact": 15, "comfortable": 18}
+    density_title_sizes = {"compact": 14, "comfortable": 17}
     for value in sorted(densities):
         font_size = density_title_sizes.get(value)
         if font_size is None:

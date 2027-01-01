@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-HOME_CARD_TITLE_FONT_SIZE = 17
-HOME_MUTED_FONT_SIZE = 13
+HOME_CARD_TITLE_FONT_SIZE = 15
+HOME_MUTED_FONT_SIZE = 12
 HOME_INLINE_BUTTON_HEIGHT = 32
-HOME_DRAG_HANDLE_HEIGHT = 24
+HOME_DRAG_HANDLE_HEIGHT = 22
 
 
 @dataclass(frozen=True)
@@ -34,11 +34,11 @@ def home_card_metrics(
     density: str = "normal",
 ) -> HomeCardMetrics:
     if compact_empty:
-        metrics = HomeCardMetrics((16, 11, 16, 11), 6, 132)
+        metrics = HomeCardMetrics((18, 12, 18, 12), 8, 132)
     elif compact_card:
-        metrics = HomeCardMetrics((16, 13, 16, 11), 6, 164)
+        metrics = HomeCardMetrics((18, 15, 18, 13), 8, 164)
     else:
-        metrics = HomeCardMetrics((16, 13, 16, 11), 8)
+        metrics = HomeCardMetrics((18, 15, 18, 15), 10)
     if density == "compact":
         left, top, right, bottom = metrics.margins
         metrics = HomeCardMetrics(

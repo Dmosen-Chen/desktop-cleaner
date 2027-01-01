@@ -185,7 +185,7 @@ class SettingsWindowTests(unittest.TestCase):
         type(self).app.processEvents()
         self.assertEqual(stack.currentIndex(), 3)
         self.assertTrue(
-            window.findChild(QComboBox, "HomeAppearanceAccent-recent").isVisible()
+            window.findChild(QPushButton, "HomeAppearanceAccent-recent-ff9f43").isVisible()
         )
 
     def test_home_layout_preview_updates_before_settings_are_saved(self) -> None:
