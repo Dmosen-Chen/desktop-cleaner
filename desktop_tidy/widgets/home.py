@@ -48,9 +48,22 @@ from desktop_tidy.widgets.module_settings import (
     normalize_home_settings,
     set_module_setting,
 )
+from desktop_tidy.widgets.module_appearance import (
+    ACCENT_PRESETS,
+    DENSITY_LABELS,
+    MODULE_APPEARANCE_KEY,
+    OPACITY_PRESETS,
+    RADIUS_PRESETS,
+    appearance_stylesheet,
+    card_property_values,
+    get_module_appearance,
+    normalize_module_appearance,
+    set_module_appearance as set_module_appearance_setting,
+)
 from desktop_tidy.widgets.home_layout import (
     HomeLayoutSpec,
     HomeModuleLayout,
+    apply_module_size,
     layout_specs_from_widgets,
     build_recommended_home_layout,
     HOME_LAYOUT_PRESET_VERSION,
@@ -265,6 +278,7 @@ class HomeDashboardWidget(QWidget):
         super().__init__(parent)
         self._settings = dict(settings)
         normalize_home_settings(self._settings)
+        normalize_module_appearance(self._settings)
         self._standalone = bool(standalone)
         self._item_visual_provider = item_visual_provider or ItemVisualProvider()
         if module_definitions is None:
@@ -688,9 +702,13 @@ class HomeDashboardWidget(QWidget):
             QPushButton.HomeCalendarDay[has_reminder="true"] {
                 padding-bottom: 5px;
             }
+            __HOME_APPEARANCE_RULES__
         """.replace(
             "__HOME_CARD_TITLE_SIZE__", str(HOME_CARD_TITLE_FONT_SIZE)
-        ).replace("__HOME_MUTED_SIZE__", str(HOME_MUTED_FONT_SIZE))
+        ).replace("__HOME_MUTED_SIZE__", str(HOME_MUTED_FONT_SIZE)).replace(
+            "__HOME_APPEARANCE_RULES__",
+            appearance_stylesheet(self._module_appearance_map()),
+        )
 
     def _build_hero_panel(self) -> QFrame:
         hero = QFrame(self)
@@ -777,6 +795,202 @@ class HomeDashboardWidget(QWidget):
             settings,
         )
         self._sync_legacy_layout_views()
+
+    def _module_appearance_map(self) -> dict[str, object]:
+        appearance = self._settings.get(MODULE_APPEARANCE_KEY)
+        return dict(appearance) if isinstance(appearance, dict) else {}
+
+    def _module_appearance_payload(self, module_id: str) -> dict[str, object]:
+        return get_module_appearance(self._settings, module_id)
+
+    def _module_density(self, module_id: str) -> str:
+        value = self._module_appearance_payload(module_id).get("density")
+        return str(value) if isinstance(value, str) and value else "normal"
+
+    def _apply_card_appearance(self, card: QWidget, module_id: str) -> None:
+        props = card_property_values(self._module_appearance_payload(module_id))
+        for name, value in props.items():
+            card.setProperty(name, value)
+
+    def _refresh_appearance_stylesheet(self) -> None:
+        sheet = self._style_sheet()
+        self.setStyleSheet(sheet)
+        self._dashboard_shell.setStyleSheet(sheet)
+
+    def _repolish_card(self, card: QWidget) -> None:
+        style = card.style()
+        style.unpolish(card)
+        style.polish(card)
+        card.update()
+
+    def _recreate_module_card(self, module_id: str) -> None:
+        widget = self._module_cards_by_id.pop(module_id, None)
+        self._module_drag_handles.pop(module_id, None)
+        self._module_render_modes.pop(module_id, None)
+        self._module_presentations.pop(module_id, None)
+        if widget is not None:
+            self._stop_widget_animations(widget)
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+        self._apply_responsive_layout(force=True)
+
+    def set_module_appearance(self, module_id: str, overrides: object) -> bool:
+        """Replace one card's appearance overrides; ``None`` restores defaults."""
+        if module_id not in self._definitions:
+            return False
+        before = self._module_appearance_payload(module_id)
+        before_density = self._module_density(module_id)
+        set_module_appearance_setting(self._settings, module_id, overrides)
+        after = self._module_appearance_payload(module_id)
+        if after == before:
+            return False
+        self._refresh_appearance_stylesheet()
+        if self._module_density(module_id) != before_density:
+            self._recreate_module_card(module_id)
+        else:
+            card = self._module_cards_by_id.get(module_id)
+            if card is not None:
+                self._apply_card_appearance(card, module_id)
+                self._repolish_card(card)
+        self._emit_settings_changed()
+        return True
+
+    def update_module_appearance(self, module_id: str, key: str, value: object) -> bool:
+        """Set or clear one appearance key (``None``/``""`` clears it)."""
+        overrides = dict(self._module_appearance_payload(module_id))
+        if value in (None, ""):
+            overrides.pop(key, None)
+        else:
+            overrides[key] = value
+        return self.set_module_appearance(module_id, overrides or None)
+
+    def module_tier(self, module_id: str) -> str:
+        definition = self._definitions.get(module_id)
+        item = self._module_layout.get(module_id)
+        if definition is None or item is None:
+            return ""
+        return definition.tier_for_size(int(item.get("w", 0)), int(item.get("h", 0)))
+
+    def set_module_tier(self, module_id: str, tier: str) -> bool:
+        """Switch a card to a named size tier and let the grid reflow."""
+        definition = self._definitions.get(module_id)
+        if definition is None or module_id not in self._visible_modules:
+            return False
+        span = definition.tier_span(tier)
+        if span is None:
+            return False
+        changed, layout = apply_module_size(
+            self._module_layout,
+            module_id,
+            span[0],
+            span[1],
+            self._visible_modules,
+            self._layout_specs,
+        )
+        if not changed:
+            return False
+        self._module_layout = layout
+        self._sync_legacy_layout_views()
+        self._apply_responsive_layout(force=True, animate=True)
+        self._emit_settings_changed()
+        return True
+
+    def _build_module_context_menu(self, module_id: str) -> QMenu | None:
+        definition = self._definitions.get(module_id)
+        if definition is None:
+            return None
+        menu = QMenu(self)
+        current_tier = self.module_tier(module_id)
+        tiers = definition.tier_choices()
+        if tiers:
+            tier_menu = menu.addMenu("尺寸档位")
+            for label, tier in tiers:
+                action = tier_menu.addAction(label)
+                action.setCheckable(True)
+                action.setChecked(tier == current_tier)
+                action.triggered.connect(
+                    lambda _checked=False, target=tier: self.set_module_tier(module_id, target)
+                )
+        overrides = self._module_appearance_payload(module_id)
+        appearance_menu = menu.addMenu("单卡外观")
+
+        accent_menu = appearance_menu.addMenu("强调色")
+        current_accent = str(overrides.get("accent_color") or "")
+        for label, value in ACCENT_PRESETS:
+            action = accent_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(value == current_accent)
+            action.triggered.connect(
+                lambda _checked=False, accent=value: self.update_module_appearance(
+                    module_id, "accent_color", accent or None
+                )
+            )
+
+        opacity_menu = appearance_menu.addMenu("不透明度")
+        current_opacity = overrides.get("opacity")
+        current_opacity_value = (
+            f"{float(current_opacity):.2f}" if current_opacity is not None else ""
+        )
+        for label, value in OPACITY_PRESETS:
+            data = "" if value == "" else f"{float(value):.2f}"
+            caption = "继承全局" if value == "" else label
+            action = opacity_menu.addAction(caption)
+            action.setCheckable(True)
+            action.setChecked(data == current_opacity_value)
+            action.triggered.connect(
+                lambda _checked=False, opacity=value: self.update_module_appearance(
+                    module_id, "opacity", None if opacity == "" else opacity
+                )
+            )
+
+        radius_menu = appearance_menu.addMenu("圆角")
+        current_radius = overrides.get("radius")
+        current_radius_value = (
+            str(int(current_radius)) if current_radius is not None else ""
+        )
+        for label, value in RADIUS_PRESETS:
+            data = "" if value == "" else str(int(value))
+            caption = "继承全局" if value == "" else label
+            action = radius_menu.addAction(caption)
+            action.setCheckable(True)
+            action.setChecked(data == current_radius_value)
+            action.triggered.connect(
+                lambda _checked=False, radius=value: self.update_module_appearance(
+                    module_id, "radius", None if radius == "" else radius
+                )
+            )
+
+        density_menu = appearance_menu.addMenu("密度")
+        current_density = str(overrides.get("density") or "")
+        inherit_action = density_menu.addAction("继承全局")
+        inherit_action.setCheckable(True)
+        inherit_action.setChecked(not current_density)
+        inherit_action.triggered.connect(
+            lambda _checked=False: self.update_module_appearance(module_id, "density", None)
+        )
+        for label, value in DENSITY_LABELS:
+            action = density_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(value == current_density)
+            action.triggered.connect(
+                lambda _checked=False, density=value: self.update_module_appearance(
+                    module_id, "density", density
+                )
+            )
+
+        appearance_menu.addSeparator()
+        reset_appearance = appearance_menu.addAction("恢复默认外观")
+        reset_appearance.setEnabled(bool(overrides))
+        reset_appearance.triggered.connect(
+            lambda _checked=False: self.set_module_appearance(module_id, None)
+        )
+        return menu
+
+    def _show_module_context_menu(self, module_id: str, global_pos: QPoint) -> None:
+        menu = self._build_module_context_menu(module_id)
+        if menu is not None:
+            menu.exec(global_pos)
 
     def set_module_visible(self, module_id: str, visible: bool) -> None:
         if module_id not in self._definitions:
@@ -1503,6 +1717,19 @@ class HomeDashboardWidget(QWidget):
             else QPoint()
         )
         if (
+            event_type == QEvent.Type.ContextMenu
+            and is_drag_surface
+            and module_id in self._visible_modules
+        ):
+            global_pos = (
+                event.globalPos()
+                if hasattr(event, "globalPos")
+                else self._global_pos_from_mouse_event(event)
+            )
+            self._show_module_context_menu(module_id, global_pos)
+            event.accept()
+            return True
+        if (
             event_type == QEvent.Type.MouseMove
             and is_drag_surface
             and not self._module_drag_source_id
@@ -1671,6 +1898,11 @@ class HomeDashboardWidget(QWidget):
         settings.pop("module_spans", None)
         settings.pop("module_positions", None)
         settings.setdefault("module_settings", {})
+        appearance = self._module_appearance_map()
+        if appearance:
+            settings[MODULE_APPEARANCE_KEY] = appearance
+        else:
+            settings.pop(MODULE_APPEARANCE_KEY, None)
         settings["reduced_motion"] = self._reduced_motion
         settings["layout_locked"] = self._layout_locked
         self._settings = settings
@@ -2122,7 +2354,9 @@ class HomeDashboardWidget(QWidget):
             layout_locked=self._layout_locked,
             event_filter=self,
             visual_priority="primary" if definition.id == "schedule" else "secondary",
+            density=self._module_density(definition.id),
         )
+        self._apply_card_appearance(parts.card, definition.id)
         self._module_drag_handles[definition.id] = parts.drag_handle
         if definition.id == self._expanded_module:
             self._add_details_toggle(parts.card, definition.id, "收起")
@@ -3470,6 +3704,7 @@ class HomeWidgetPlugin:
             "modules": modules,
             "module_layout": build_recommended_home_layout(modules, specs),
             "module_settings": {},
+            "module_appearance": {},
             "reduced_motion": False,
             "layout_locked": True,
             "layout_preset_version": HOME_LAYOUT_PRESET_VERSION,

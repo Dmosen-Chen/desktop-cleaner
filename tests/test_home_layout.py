@@ -1,12 +1,16 @@
 from desktop_tidy.widgets import home_layout
 from desktop_tidy.widgets.home_layout import (
     HomeLayoutSpec,
+    apply_module_size,
+    apply_module_tier,
     build_default_module_layout,
     build_recommended_home_layout,
     normalize_home_module_layout,
     migrate_home_layout_preset,
     resize_module,
     set_module_position,
+    tier_for_size,
+    tier_span,
 )
 
 
@@ -149,6 +153,81 @@ def test_module_size_is_clamped_without_moving_its_grid_anchor():
 
     assert changed
     assert resized["weather"] == {"x": 0, "y": 5, "w": 8, "h": 3}
+
+
+def test_tier_helpers_read_spans_from_spec_tiers():
+    tiers = {"S": (2, 1), "M": (4, 2), "L": (8, 3)}
+
+    assert tier_span(tiers, "M") == (4, 2)
+    assert tier_span(tiers, "X") is None
+    assert tier_span(None, "M") is None
+    assert tier_for_size(tiers, 8, 3) == "L"
+    assert tier_for_size(tiers, 4, 1) == ""
+
+
+def test_apply_module_size_reflows_neighbours_without_overlap():
+    modules = ["recent", "calendar", "weather"]
+    specs = {
+        "recent": HomeLayoutSpec(default_w=4, default_h=2, max_w=8, max_h=3),
+        "calendar": HomeLayoutSpec(default_w=4, default_h=2, max_w=4, max_h=3),
+        "weather": HomeLayoutSpec(default_w=2, default_h=1, max_w=4, max_h=3),
+    }
+    layout = {
+        "recent": {"x": 0, "y": 0, "w": 4, "h": 2},
+        "calendar": {"x": 4, "y": 0, "w": 4, "h": 2},
+        "weather": {"x": 0, "y": 2, "w": 2, "h": 1},
+    }
+
+    changed, resized = apply_module_size(layout, "recent", 8, 3, modules, specs)
+
+    assert changed
+    assert resized["recent"] == {"x": 0, "y": 0, "w": 8, "h": 3}
+    _assert_non_overlapping(resized)
+    for item in resized.values():
+        assert item["x"] + item["w"] <= 8
+    assert resized["calendar"]["y"] >= 3
+    assert resized["weather"]["y"] >= 3
+
+
+def test_apply_module_size_keeps_other_modules_when_space_is_free():
+    modules = ["recent", "weather"]
+    specs = {
+        "recent": HomeLayoutSpec(default_w=4, default_h=2, max_w=8, max_h=3),
+        "weather": HomeLayoutSpec(default_w=2, default_h=1, max_w=4, max_h=3),
+    }
+    layout = {
+        "recent": {"x": 0, "y": 0, "w": 8, "h": 3},
+        "weather": {"x": 4, "y": 4, "w": 2, "h": 1},
+    }
+
+    changed, resized = apply_module_size(layout, "recent", 2, 1, modules, specs)
+
+    assert changed
+    assert resized["recent"] == {"x": 0, "y": 0, "w": 2, "h": 1}
+    assert resized["weather"] == {"x": 4, "y": 4, "w": 2, "h": 1}
+    _assert_non_overlapping(resized)
+
+
+def test_apply_module_tier_uses_spec_tier_spans():
+    modules = ["recent", "weather"]
+    specs = {
+        "recent": HomeLayoutSpec(default_w=4, default_h=2, max_w=8, max_h=3),
+        "weather": HomeLayoutSpec(default_w=2, default_h=1, max_w=4, max_h=3),
+    }
+    tiers = {"S": (2, 1), "M": (4, 2), "L": (8, 3)}
+    layout = {
+        "recent": {"x": 0, "y": 0, "w": 4, "h": 2},
+        "weather": {"x": 6, "y": 0, "w": 2, "h": 1},
+    }
+
+    changed, switched = apply_module_tier(layout, "recent", "L", modules, specs, tiers)
+    assert changed
+    assert switched["recent"] == {"x": 0, "y": 0, "w": 8, "h": 3}
+    _assert_non_overlapping(switched)
+
+    same, unchanged = apply_module_tier(switched, "recent", "X", modules, specs, tiers)
+    assert not same
+    assert unchanged == switched
 
 
 def test_projected_layout_reflows_four_columns_without_overlap():

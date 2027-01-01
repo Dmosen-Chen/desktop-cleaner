@@ -331,6 +331,123 @@ def set_module_position(
     return True, next_layout
 
 
+def tier_span(
+    tiers: Mapping[str, object] | None,
+    tier: str,
+) -> tuple[int, int] | None:
+    """Return the ``(w, h)`` declared for a size tier, if any."""
+    if not isinstance(tiers, Mapping):
+        return None
+    raw = tiers.get(tier)
+    if isinstance(raw, Mapping):
+        raw = (raw.get("w"), raw.get("h"))
+    if not isinstance(raw, (tuple, list)) or len(raw) != 2:
+        return None
+    try:
+        return (int(raw[0]), int(raw[1]))
+    except (TypeError, ValueError):
+        return None
+
+
+def tier_for_size(
+    tiers: Mapping[str, object] | None,
+    width: int,
+    height: int,
+) -> str:
+    """Return the tier id whose span equals ``(width, height)``, else ``""``."""
+    if not isinstance(tiers, Mapping):
+        return ""
+    for tier in tiers:
+        span = tier_span(tiers, str(tier))
+        if span == (int(width), int(height)):
+            return str(tier)
+    return ""
+
+
+def _layout_order(
+    modules: list[str],
+    layout: Mapping[str, Mapping[str, int]],
+) -> list[str]:
+    known = [module_id for module_id in modules if module_id in layout]
+    extras = [module_id for module_id in layout if module_id not in modules]
+    return known + extras
+
+
+def apply_module_size(
+    layout: Mapping[str, Mapping[str, int]],
+    module_id: str,
+    width: int,
+    height: int,
+    modules: list[str],
+    specs: Mapping[str, HomeLayoutSpec],
+) -> tuple[bool, HomeModuleLayout]:
+    """Resize one module and reflow neighbours so nothing overlaps or overflows.
+
+    The resized module keeps its grid anchor (clamped into bounds) and is
+    placed first; every other module keeps its preferred position when still
+    free, otherwise it yields to the next free cell.
+    """
+    ordered = _layout_order(modules, layout)
+    normalized: HomeModuleLayout = {
+        mid: _normalize_item(mid, specs, layout[mid]) for mid in ordered
+    }
+    if module_id not in normalized:
+        return False, normalized
+    width, height = _normalize_size(module_id, specs, width=width, height=height)
+    current = normalized[module_id]
+    if current["w"] == width and current["h"] == height:
+        return False, normalized
+    preferred: HomeModuleLayout = {mid: dict(item) for mid, item in normalized.items()}
+    preferred[module_id] = {
+        "x": _clamp(current["x"], 0, HOME_GRID_UNITS - width),
+        "y": max(0, current["y"]),
+        "w": width,
+        "h": height,
+    }
+    index_of = {mid: index for index, mid in enumerate(normalized)}
+    order = [module_id] + sorted(
+        (mid for mid in normalized if mid != module_id),
+        key=lambda mid: (normalized[mid]["y"], normalized[mid]["x"], index_of[mid]),
+    )
+    rebuilt: HomeModuleLayout = {}
+    for mid in order:
+        rebuilt[mid] = _first_free_item(
+            mid,
+            specs,
+            rebuilt,
+            preferred=preferred[mid],
+        )
+    if rebuilt == normalized:
+        return False, normalized
+    return True, rebuilt
+
+
+def apply_module_tier(
+    layout: Mapping[str, Mapping[str, int]],
+    module_id: str,
+    tier: str,
+    modules: list[str],
+    specs: Mapping[str, HomeLayoutSpec],
+    tiers: Mapping[str, object] | None,
+) -> tuple[bool, HomeModuleLayout]:
+    """Switch a module to a named size tier and reflow the grid."""
+    span = tier_span(tiers, tier)
+    if span is None:
+        normalized = {
+            mid: dict(layout[mid])
+            for mid in _layout_order(modules, layout)
+        }
+        return False, normalized
+    return apply_module_size(
+        layout,
+        module_id,
+        span[0],
+        span[1],
+        modules,
+        specs,
+    )
+
+
 def resize_module(
     layout: Mapping[str, Mapping[str, int]],
     module_id: str,

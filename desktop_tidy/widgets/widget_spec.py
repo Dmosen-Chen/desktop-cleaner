@@ -131,6 +131,27 @@ class WidgetSpec:
             max_h=self.layout_max_h,
         )
 
+    # -- size tiers -------------------------------------------------------
+    def tier_span(self, tier: str) -> tuple[int, int] | None:
+        from desktop_tidy.widgets.home_layout import tier_span
+
+        return tier_span(self.size_tiers, tier)
+
+    def tier_for_size(self, width: int, height: int) -> str:
+        from desktop_tidy.widgets.home_layout import tier_for_size
+
+        return tier_for_size(self.size_tiers, width, height)
+
+    def tier_choices(self) -> tuple[tuple[str, str], ...]:
+        """Ordered ``(label, tier_id)`` pairs, S/M/L first."""
+        labels = {"S": "S 紧凑", "M": "M 标准", "L": "L 宽屏"}
+        preferred = [tier for tier in ("S", "M", "L") if tier in self.size_tiers]
+        remainder = [tier for tier in self.size_tiers if tier not in preferred]
+        return tuple(
+            (labels.get(str(tier), str(tier)), str(tier))
+            for tier in [*preferred, *remainder]
+        )
+
     # -- data schema ------------------------------------------------------
     def setting(self, key: str) -> SettingField | None:
         for entry in self.settings_schema:

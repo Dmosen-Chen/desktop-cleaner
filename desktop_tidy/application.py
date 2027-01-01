@@ -1189,6 +1189,13 @@ class DesktopCleanerApplication:
                 target_payload.update(incoming)
         module_settings[module_id] = target_payload
         settings["module_settings"] = module_settings
+        source_appearance = source.get("module_appearance")
+        if isinstance(source_appearance, dict) and isinstance(
+            source_appearance.get(module_id), dict
+        ):
+            appearance_map = dict(settings.get("module_appearance") or {})
+            appearance_map[module_id] = dict(source_appearance[module_id])
+            settings["module_appearance"] = appearance_map
         if settings == home.widget_settings:
             return False
         home.widget_settings = settings
@@ -1463,6 +1470,10 @@ class DesktopCleanerApplication:
             merged["module_settings"] = combined_modules
         else:
             merged.update(settings)
+        if isinstance(settings.get("module_appearance"), dict):
+            merged["module_appearance"] = dict(settings["module_appearance"])
+        else:
+            merged.pop("module_appearance", None)
         normalize_home_settings(merged)
         tab.widget_settings = merged
         standalone_module_id = self._standalone_home_module_id(tab.widget_type)

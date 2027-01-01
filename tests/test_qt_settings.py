@@ -160,9 +160,13 @@ class SettingsWindowTests(unittest.TestCase):
             QPushButton,
             "HomeSettingsSection-content",
         )
+        appearance_button = window.findChild(
+            QPushButton,
+            "HomeSettingsSection-appearance",
+        )
 
         self.assertIsNotNone(stack)
-        self.assertEqual(stack.count(), 3)
+        self.assertEqual(stack.count(), 4)
         self.assertEqual(stack.currentIndex(), 0)
         self.assertTrue(layout_button.isChecked())
 
@@ -176,6 +180,13 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(stack.currentIndex(), 2)
         self.assertTrue(window._home_bookmarks_editor.isVisible())
         self.assertTrue(window._home_weather_city_input.isVisible())
+
+        appearance_button.click()
+        type(self).app.processEvents()
+        self.assertEqual(stack.currentIndex(), 3)
+        self.assertTrue(
+            window.findChild(QComboBox, "HomeAppearanceAccent-recent").isVisible()
+        )
 
     def test_home_layout_preview_updates_before_settings_are_saved(self) -> None:
         config = build_default_configuration(r"D:\Preview\Desktop")

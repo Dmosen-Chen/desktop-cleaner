@@ -85,6 +85,15 @@ from desktop_tidy.widgets.module_settings import (
     normalize_home_settings,
     set_module_setting,
 )
+from desktop_tidy.widgets.module_appearance import (
+    ACCENT_PRESETS,
+    DENSITY_LABELS,
+    OPACITY_PRESETS,
+    RADIUS_PRESETS,
+    get_module_appearance,
+    normalize_module_appearance,
+    set_module_appearance,
+)
 from desktop_tidy.widgets.registry import BuiltinWidgetRegistry
 from desktop_tidy.widgets.widget_spec import (
     SETTING_EDITOR_RUNTIME,
@@ -1940,7 +1949,7 @@ class SettingsWindow(QWidget):
         module_column = QLabel("模块", columns_header)
         module_column.setProperty("class", "SettingsCaption")
         header_row.addWidget(module_column, 1)
-        for title, width in (("宽度", 92), ("高度", 92), ("排序", 62)):
+        for title, width in (("档位", 96), ("宽度", 92), ("高度", 92), ("排序", 62)):
             caption = QLabel(title, columns_header)
             caption.setProperty("class", "SettingsCaption")
             caption.setFixedWidth(width)
@@ -1949,6 +1958,7 @@ class SettingsWindow(QWidget):
         modules_layout.addWidget(columns_header)
 
         self._home_module_controls = {}
+        self._home_module_tier_combos: dict[str, QComboBox] = {}
         registry = BuiltinWidgetRegistry()
         self._home_module_order = [
             definition.id for definition in registry.home_plugin().module_definitions()
@@ -1961,6 +1971,14 @@ class SettingsWindow(QWidget):
             row.setSpacing(6)
             toggle = QCheckBox(definition.display_name, row_host)
             toggle.setObjectName(f"HomeSettingsModuleToggle-{definition.id}")
+            tier_combo = QComboBox(row_host)
+            tier_combo.setObjectName(f"HomeSettingsModuleTier-{definition.id}")
+            tier_combo.setFixedWidth(96)
+            tier_combo.setToolTip("切换尺寸档位，其他模块会自动让位")
+            for label, tier in definition.tier_choices():
+                tier_combo.addItem(label, tier)
+            if tier_combo.count() == 0:
+                tier_combo.addItem("自定义", "")
             width_spin = QSpinBox(row_host)
             width_spin.setObjectName(f"HomeSettingsModuleWidth-{definition.id}")
             width_spin.setRange(definition.layout_min_w, definition.layout_max_w)
@@ -1988,11 +2006,13 @@ class SettingsWindow(QWidget):
                 lambda _checked=False, module_id=definition.id: self._move_home_settings_module(module_id, 1)
             )
             row.addWidget(toggle, 1)
+            row.addWidget(tier_combo)
             row.addWidget(width_spin)
             row.addWidget(height_spin)
             row.addWidget(up_button)
             row.addWidget(down_button)
             modules_layout.addWidget(row_host)
+            self._home_module_tier_combos[definition.id] = tier_combo
             self._home_module_controls[definition.id] = (
                 toggle,
                 width_spin,
@@ -2021,6 +2041,7 @@ class SettingsWindow(QWidget):
             ("layout", "\u5e03\u5c40"),
             ("schedule", "\u65e5\u7a0b"),
             ("content", "\u5185\u5bb9\u4e0e\u6570\u636e"),
+            ("appearance", "\u5355\u5361\u5916\u89c2"),
         )
         for index, (section_id, label) in enumerate(section_specs):
             button = QPushButton(label, page)
@@ -2065,10 +2086,12 @@ class SettingsWindow(QWidget):
         module_specs = registry.home_plugin().module_definitions()
         schedule_page = self._build_home_schema_section("schedule", module_specs)
         content_page = self._build_home_schema_section("content", module_specs)
+        appearance_page = self._build_home_appearance_section(module_specs)
 
         self._home_settings_section_stack.addWidget(layout_page)
         self._home_settings_section_stack.addWidget(schedule_page)
         self._home_settings_section_stack.addWidget(content_page)
+        self._home_settings_section_stack.addWidget(appearance_page)
         layout.insertLayout(1, section_nav)
         layout.insertWidget(2, self._home_settings_section_stack)
 
@@ -2081,6 +2104,18 @@ class SettingsWindow(QWidget):
             toggle.toggled.connect(self._refresh_home_layout_preview)
             width_spin.valueChanged.connect(self._refresh_home_layout_preview)
             height_spin.valueChanged.connect(self._refresh_home_layout_preview)
+        for module_id, tier_combo in self._home_module_tier_combos.items():
+            tier_combo.currentIndexChanged.connect(
+                lambda _index, mid=module_id: self._on_home_module_tier_changed(mid)
+            )
+            controls = self._home_module_controls.get(module_id)
+            if controls is not None:
+                controls[1].valueChanged.connect(
+                    lambda _value, mid=module_id: self._sync_home_module_tier_combo(mid)
+                )
+                controls[2].valueChanged.connect(
+                    lambda _value, mid=module_id: self._sync_home_module_tier_combo(mid)
+                )
         self._select_home_settings_section(0)
         layout.addStretch(1)
         self._sync_home_settings_page(self._config)
@@ -2088,6 +2123,124 @@ class SettingsWindow(QWidget):
             page,
             object_name="HomeSettingsPageScroll",
         )
+
+    # -- per-card appearance overrides ------------------------------------
+    def _build_home_appearance_section(self, specs: object) -> QWidget:
+        """Render one appearance row per module; unset values inherit global S7."""
+        page = QWidget(self._home_settings_section_stack)
+        page.setObjectName("HomeSettingsAppearanceSection")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(10)
+
+        group = QGroupBox("单卡外观", page)
+        group.setToolTip("只覆盖单独卡片的样式，未设置项继承全局外观。")
+        grid = QGridLayout(group)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        for column, title in enumerate(("模块", "强调色", "不透明度", "圆角", "密度")):
+            caption = QLabel(title, group)
+            caption.setProperty("class", "SettingsCaption")
+            if column > 0:
+                caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            grid.addWidget(caption, 0, column)
+
+        self._home_appearance_controls: dict[str, dict[str, QComboBox]] = {}
+        for row, spec in enumerate(specs, start=1):
+            name = QLabel(spec.display_name, group)
+            grid.addWidget(name, row, 0)
+            accent = QComboBox(group)
+            accent.setObjectName(f"HomeAppearanceAccent-{spec.id}")
+            for label, value in ACCENT_PRESETS:
+                accent.addItem("继承全局" if value == "" else label, value)
+            opacity = QComboBox(group)
+            opacity.setObjectName(f"HomeAppearanceOpacity-{spec.id}")
+            for label, value in OPACITY_PRESETS:
+                opacity.addItem(
+                    "继承全局" if value == "" else label,
+                    "" if value == "" else float(value),
+                )
+            radius = QComboBox(group)
+            radius.setObjectName(f"HomeAppearanceRadius-{spec.id}")
+            for label, value in RADIUS_PRESETS:
+                radius.addItem(
+                    "继承全局" if value == "" else label,
+                    "" if value == "" else int(value),
+                )
+            density = QComboBox(group)
+            density.setObjectName(f"HomeAppearanceDensity-{spec.id}")
+            density.addItem("继承全局", "")
+            for label, value in DENSITY_LABELS:
+                density.addItem(label, value)
+            for column, combo in enumerate((accent, opacity, radius, density), start=1):
+                combo.setMinimumWidth(104)
+                grid.addWidget(combo, row, column)
+                combo.currentIndexChanged.connect(self._refresh_home_layout_preview)
+            self._home_appearance_controls[spec.id] = {
+                "accent_color": accent,
+                "opacity": opacity,
+                "radius": radius,
+                "density": density,
+            }
+        grid.setColumnStretch(0, 1)
+        page_layout.addWidget(group)
+        hint = QLabel(
+            "未设置的项目继承全局 S7 外观；强调色会实时反映到“布局”预览中，应用后主标签页卡片一并生效。",
+            page,
+        )
+        hint.setProperty("class", "SettingsCaption")
+        hint.setWordWrap(True)
+        page_layout.addWidget(hint)
+        page_layout.addStretch(1)
+        return page
+
+    @staticmethod
+    def _select_home_combo_data(combo: QComboBox, data: object, label: str = "") -> None:
+        blocked = combo.blockSignals(True)
+        index = combo.findData(data)
+        if index < 0:
+            combo.addItem(label or str(data), data)
+            index = combo.findData(data)
+        combo.setCurrentIndex(max(0, index))
+        combo.blockSignals(blocked)
+
+    def _sync_home_appearance_controls(self, settings: dict[str, object]) -> None:
+        for module_id, controls in getattr(self, "_home_appearance_controls", {}).items():
+            payload = get_module_appearance(settings, module_id)
+            accent = str(payload.get("accent_color") or "")
+            self._select_home_combo_data(
+                controls["accent_color"], accent, "自定义"
+            )
+            opacity = payload.get("opacity")
+            self._select_home_combo_data(
+                controls["opacity"], "" if opacity is None else float(opacity)
+            )
+            radius = payload.get("radius")
+            self._select_home_combo_data(
+                controls["radius"], "" if radius is None else int(radius)
+            )
+            self._select_home_combo_data(
+                controls["density"], str(payload.get("density") or "")
+            )
+
+    def _write_home_appearance_controls(self, settings: dict[str, object]) -> None:
+        for module_id, controls in getattr(self, "_home_appearance_controls", {}).items():
+            payload: dict[str, object] = {}
+            accent = controls["accent_color"].currentData()
+            if isinstance(accent, str) and accent:
+                payload["accent_color"] = accent
+            opacity = controls["opacity"].currentData()
+            if opacity not in ("", None):
+                payload["opacity"] = opacity
+            radius = controls["radius"].currentData()
+            if radius not in ("", None):
+                payload["radius"] = radius
+            density = controls["density"].currentData()
+            if isinstance(density, str) and density:
+                payload["density"] = density
+            set_module_appearance(settings, module_id, payload or None)
+        normalize_module_appearance(settings)
 
     # -- schema-driven Home module data forms -----------------------------
     def _build_home_schema_section(
@@ -2530,6 +2683,10 @@ class SettingsWindow(QWidget):
             value = definition.visual_overrides.get("preview_color")
             if value:
                 colors[definition.id] = str(value)
+        for module_id, controls in getattr(self, "_home_appearance_controls", {}).items():
+            accent = controls["accent_color"].currentData()
+            if isinstance(accent, str) and accent:
+                colors[module_id] = accent
         return colors
 
     def _home_layout_specs(self) -> dict[str, HomeLayoutSpec]:
@@ -2591,8 +2748,10 @@ class SettingsWindow(QWidget):
             width, height = self._home_span_value(settings, module_id)
             width_spin.setValue(width)
             height_spin.setValue(height)
+            self._sync_home_module_tier_combo(module_id)
         self._sync_home_order_buttons()
         self._sync_home_schema_fields(settings)
+        self._sync_home_appearance_controls(settings)
         usage_days = 30 if get_module_setting(settings, "recent", "program_usage_window_days") == 30 else 7
         usage_index = self._home_program_usage_window_combo.findData(usage_days)
         self._home_program_usage_window_combo.setCurrentIndex(max(0, usage_index))
@@ -2713,6 +2872,43 @@ class SettingsWindow(QWidget):
             self._home_module_display_names,
             self._home_preview_colors(),
         )
+
+    def _sync_home_module_tier_combo(self, module_id: str) -> None:
+        combo = self._home_module_tier_combos.get(module_id)
+        controls = self._home_module_controls.get(module_id)
+        if combo is None or controls is None:
+            return
+        _toggle, width_spin, height_spin, _up_button, _down_button = controls
+        definition = self._home_module_specs.get(module_id)
+        tier = (
+            definition.tier_for_size(width_spin.value(), height_spin.value())
+            if definition is not None
+            else ""
+        )
+        self._select_home_combo_data(combo, tier, "自定义")
+
+    def _on_home_module_tier_changed(self, module_id: str) -> None:
+        combo = self._home_module_tier_combos.get(module_id)
+        definition = self._home_module_specs.get(module_id)
+        controls = self._home_module_controls.get(module_id)
+        if combo is None or definition is None or controls is None:
+            return
+        tier = combo.currentData()
+        if not isinstance(tier, str) or not tier:
+            return
+        span = definition.tier_span(tier)
+        if span is None:
+            return
+        _toggle, width_spin, height_spin, _up_button, _down_button = controls
+        width = max(width_spin.minimum(), min(width_spin.maximum(), span[0]))
+        height = max(height_spin.minimum(), min(height_spin.maximum(), span[1]))
+        blocked_width = width_spin.blockSignals(True)
+        blocked_height = height_spin.blockSignals(True)
+        width_spin.setValue(width)
+        height_spin.setValue(height)
+        width_spin.blockSignals(blocked_width)
+        height_spin.blockSignals(blocked_height)
+        self._refresh_home_layout_preview()
 
     def _move_home_settings_module(self, module_id: str, delta: int) -> None:
         if module_id not in self._home_module_order:
@@ -3674,6 +3870,7 @@ class SettingsWindow(QWidget):
         settings["module_settings"] = modules
         normalize_home_settings(settings)
         self._write_home_schema_fields(settings)
+        self._write_home_appearance_controls(settings)
         tab.widget_settings = settings
 
     def _apply_editor_values_to_configuration(self, config: Configuration) -> None:

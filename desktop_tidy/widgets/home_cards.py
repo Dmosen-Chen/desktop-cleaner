@@ -27,12 +27,33 @@ class HomeCardParts:
     drag_handle: QPushButton
 
 
-def home_card_metrics(*, compact_empty: bool, compact_card: bool) -> HomeCardMetrics:
+def home_card_metrics(
+    *,
+    compact_empty: bool,
+    compact_card: bool,
+    density: str = "normal",
+) -> HomeCardMetrics:
     if compact_empty:
-        return HomeCardMetrics((16, 11, 16, 11), 6, 132)
-    if compact_card:
-        return HomeCardMetrics((16, 13, 16, 11), 6, 164)
-    return HomeCardMetrics((16, 13, 16, 11), 8)
+        metrics = HomeCardMetrics((16, 11, 16, 11), 6, 132)
+    elif compact_card:
+        metrics = HomeCardMetrics((16, 13, 16, 11), 6, 164)
+    else:
+        metrics = HomeCardMetrics((16, 13, 16, 11), 8)
+    if density == "compact":
+        left, top, right, bottom = metrics.margins
+        metrics = HomeCardMetrics(
+            (max(10, left - 2), max(8, top - 3), max(10, right - 2), max(8, bottom - 3)),
+            max(4, metrics.spacing - 2),
+            metrics.maximum_height,
+        )
+    elif density == "comfortable":
+        left, top, right, bottom = metrics.margins
+        metrics = HomeCardMetrics(
+            (left + 2, top + 3, right + 2, bottom + 3),
+            metrics.spacing + 2,
+            metrics.maximum_height,
+        )
+    return metrics
 
 
 def create_home_module_card(
@@ -48,10 +69,12 @@ def create_home_module_card(
     layout_locked: bool,
     event_filter: QObject,
     visual_priority: str,
+    density: str = "normal",
 ) -> HomeCardParts:
     metrics = home_card_metrics(
         compact_empty=compact_empty,
         compact_card=compact_card,
+        density=density,
     )
     card = QFrame(parent)
     card.setObjectName(f"HomeModuleCard-{module_id}")
@@ -61,6 +84,10 @@ def create_home_module_card(
     card.setProperty("visual_priority", visual_priority)
     card.setProperty("empty_state", compact_empty)
     card.setProperty("compact_empty", compact_empty)
+    card.setProperty("card_accent", "")
+    card.setProperty("card_opacity", "")
+    card.setProperty("card_radius", "")
+    card.setProperty("card_density", "")
     if metrics.maximum_height is not None:
         card.setMaximumHeight(metrics.maximum_height)
 
